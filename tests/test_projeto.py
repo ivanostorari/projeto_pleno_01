@@ -131,9 +131,10 @@ def test_toda_tarefa_registra_a_execucao_e_a_auditoria_roda_sempre_no_fim():
     auditoria = TAREFAS["auditoria"]
     assert auditoria["run_if"] == "ALL_DONE"
     assert {d["task_key"] for d in auditoria["depends_on"]} == set(TAREFAS) - {"auditoria"}
-    assert auditoria["max_retries"] == 0                       # falha proposital não deve ser repetida
     notebook = (RAIZ / "src" / "06_auditoria.py").read_text(encoding="utf-8")
     assert '"attempt_number"' in notebook and "tarefas_com_problema(tarefas_api" in notebook
+    # O serverless repete a auditoria quando ela falha: a repetição não pode gravar a própria linha de novo.
+    assert "if tarefa not in ja_registradas:" in notebook
 
 
 def test_extracao_registra_falha_da_api_antes_de_parar():

@@ -122,8 +122,6 @@ resources:
         # ---- Auditoria: roda sempre (mesmo com falha antes) e registra status, duração e erro de cada tarefa ----
         - task_key: auditoria
           run_if: ALL_DONE
-          # Quando a auditoria falha é de propósito (alguma tarefa não teve sucesso): repetir só duplicaria a falha.
-          max_retries: 0
           depends_on:
             - {task_key: setup}
             - {task_key: extracao_dolar_venda}

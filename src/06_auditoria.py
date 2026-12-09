@@ -7,8 +7,8 @@
 # MAGIC sucesso, esta tarefa também falha, para o Job não aparecer como sucesso.
 # MAGIC
 # MAGIC O Databricks pode repetir uma tarefa que falhou; vale o resultado da **última tentativa** de cada tarefa
-# MAGIC (falhou e deu certo na retentativa = sucesso). Esta tarefa tem `max_retries: 0` no YAML: quando ela falha é de
-# MAGIC propósito, e repeti-la só duplicaria a linha de falha.
+# MAGIC (falhou e deu certo na retentativa = sucesso). O serverless também repete esta tarefa quando ela falha (de
+# MAGIC propósito); a repetição não grava a linha da auditoria de novo.
 
 # COMMAND ----------
 
@@ -68,11 +68,15 @@ ja_registradas = {r[0] for r in spark.sql(
 novas = linhas_da_auditoria(job_run_id, tarefas_api, ja_registradas, propria=tarefa)
 problemas = tarefas_com_problema(tarefas_api, propria=tarefa)
 erro = f"tarefas sem sucesso: {', '.join(problemas)}" if problemas else None
-novas.append(linha(job_run_id, tarefa, t_inicio, agora_utc(), "FALHA" if problemas else "SUCESSO",
-                   erro=erro, registrado_por="auditoria"))
+registradas_agora = len(novas)
+# O serverless repete sozinho a tarefa que falhou (inclusive esta). Se a auditoria já gravou a própria linha
+# nesta execução, a repetição não grava de novo: uma linha por tarefa e por execução.
+if tarefa not in ja_registradas:
+    novas.append(linha(job_run_id, tarefa, t_inicio, agora_utc(), "FALHA" if problemas else "SUCESSO",
+                       erro=erro, registrado_por="auditoria"))
 registrar(spark, catalogo, novas)
 print(f"{len(ultimas_tentativas(tarefas_api))} tarefa(s) ({len(tarefas_api)} tentativa(s)) na execução {job_run_id}"
-      f" · {len(novas) - 1} registrada(s) agora pela auditoria")
+      f" · {registradas_agora} registrada(s) agora pela auditoria")
 
 # COMMAND ----------
 
