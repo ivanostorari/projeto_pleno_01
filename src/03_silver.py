@@ -46,6 +46,7 @@ from silver_regras import (
     EXPR_MOTIVO,
     EXPR_REGRA_VIOLADA,
     MERGE_REJEITADOS,
+    MERGE_SILVER,
     PLAUSIVEL,
     REGRA_CHAVE_UNICA,
     REGRA_PLAUSIVEL,
@@ -306,14 +307,7 @@ if sum(m[3] for m in metricas) != n_bronze or sum(m[5] for m in metricas) != n_r
 # COMMAND ----------
 
 staging.createOrReplaceTempView("sgs_staging")
-resultado = spark.sql(f"""
-MERGE INTO {SILVER} AS alvo
-USING sgs_staging AS fonte
-ON alvo.serie_codigo = fonte.serie_codigo AND alvo.data_ref = fonte.data_ref
-WHEN MATCHED AND (alvo.hash_valor <> fonte.hash_valor OR alvo.dq_valor_plausivel <> fonte.dq_valor_plausivel)
-  THEN UPDATE SET *
-WHEN NOT MATCHED THEN INSERT *
-""").collect()[0]
+resultado = spark.sql(MERGE_SILVER.format(tabela=SILVER, fonte="sgs_staging")).collect()[0]
 print(
     f"MERGE: {resultado['num_inserted_rows']} inseridas · {resultado['num_updated_rows']} atualizadas"
     f" · {resultado['num_affected_rows']} afetadas no total"

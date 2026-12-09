@@ -136,3 +136,14 @@ ON alvo.serie_codigo = fonte.serie_codigo
    AND alvo.regra_violada = fonte.regra_violada
 WHEN NOT MATCHED THEN INSERT *
 """
+
+# MERGE da Silver por chave (série, data). Só atualiza quando a versão (hash do valor) ou a marca de plausibilidade
+# mudou: reexecutar com os mesmos dados dá 0 inseridas e 0 atualizadas.
+MERGE_SILVER = """
+MERGE INTO {tabela} AS alvo
+USING {fonte} AS fonte
+ON alvo.serie_codigo = fonte.serie_codigo AND alvo.data_ref = fonte.data_ref
+WHEN MATCHED AND (alvo.hash_valor <> fonte.hash_valor OR alvo.dq_valor_plausivel <> fonte.dq_valor_plausivel)
+  THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *
+"""

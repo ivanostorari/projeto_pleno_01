@@ -74,7 +74,7 @@ def test_silver_tem_contrato_comentarios_regras_de_dq_rejeitados_e_metricas():
     silver = (RAIZ / "src" / "03_silver.py").read_text(encoding="utf-8")
     regras = (RAIZ / "src" / "silver_regras.py").read_text(encoding="utf-8")
     assert "CREATE TABLE IF NOT EXISTS {SILVER}" in silver and "COMMENT" in silver
-    assert "MERGE INTO" in silver
+    assert "MERGE INTO" in regras and "MERGE_SILVER.format(tabela=SILVER" in silver   # o SQL testado é o executado
     for regra in ("R1 chave sem nulo", "R4 valor no intervalo plausível", "R5 chave sem repetição"):
         assert regra in regras
     for tabela in ("silver.sgs_rejeitados", "silver.dq_metricas", "silver.dq_resultados"):
