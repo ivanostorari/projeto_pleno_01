@@ -70,19 +70,23 @@ def test_series_do_job_e_da_silver_sao_as_mesmas():
     assert padrao == no_job
 
 
-def test_silver_tem_contrato_comentarios_e_tres_regras_de_dq():
+def test_silver_tem_contrato_comentarios_regras_de_dq_rejeitados_e_metricas():
     silver = (RAIZ / "src" / "03_silver.py").read_text(encoding="utf-8")
+    regras = (RAIZ / "src" / "silver_regras.py").read_text(encoding="utf-8")
     assert "CREATE TABLE IF NOT EXISTS {SILVER}" in silver and "COMMENT" in silver
-    assert "MERGE INTO" in silver
+    assert "MERGE INTO" in regras and "MERGE_SILVER.format(tabela=SILVER" in silver   # o SQL testado é o executado
     for regra in ("R1 chave sem nulo", "R4 valor no intervalo plausível", "R5 chave sem repetição"):
-        assert regra in silver
+        assert regra in regras
+    for tabela in ("silver.sgs_rejeitados", "silver.dq_metricas", "silver.dq_resultados"):
+        assert tabela in silver
+    assert "datetime.now()" not in silver          # um relógio só (current_timestamp do Spark) por execução
 
 
-def test_gold_tem_duas_tabelas_com_create_e_comment_em_sql():
+def test_gold_tem_tres_tabelas_com_create_e_comment_em_sql():
     gold = (RAIZ / "src" / "04_gold.py").read_text(encoding="utf-8")
-    assert gold.count("CREATE OR REPLACE TABLE") == 2
-    assert "gold.dolar_mensal" in gold and "gold.juro_real_anual" in gold
-    assert gold.count("COMMENT '") == 2
+    assert gold.count("CREATE OR REPLACE TABLE") == 3
+    assert "gold.dolar_mensal" in gold and "gold.juro_real_anual" in gold and "gold.selic_ipca_mensal" in gold
+    assert gold.count("COMMENT '") == 3
 
 
 SEGREDO = re.compile(r"(api[_-]?key|token|secret|senha|password)\s*[:=]\s*['\"]?[A-Za-z0-9_\-]{12,}", re.I)
@@ -114,3 +118,35 @@ def test_silver_desempata_extracoes_pela_hora_do_arquivo_e_mostra_describe_histo
     assert 'orderBy(F.col("_extracao_ts").desc())' in silver and "_ingestao_ts" not in silver
     assert "EXPR_EXTRACAO_TS" in bronze
     assert "DESCRIBE HISTORY" in silver
+
+
+def test_toda_tarefa_registra_a_execucao_e_a_auditoria_roda_sempre_no_fim():
+    for chave, tarefa in TAREFAS.items():
+        params = tarefa["notebook_task"]["base_parameters"]
+        assert params["job_run_id"] == "{{job.run_id}}" and params["tarefa"] == "{{task.name}}", chave
+        if chave != "auditoria":
+            notebook = (RAIZ / "resources" / tarefa["notebook_task"]["notebook_path"]).resolve()
+            assert "registrar(spark, catalogo" in notebook.read_text(encoding="utf-8"), chave
+    auditoria = TAREFAS["auditoria"]
+    assert auditoria["run_if"] == "ALL_DONE"
+    assert {d["task_key"] for d in auditoria["depends_on"]} == set(TAREFAS) - {"auditoria"}
+
+
+def test_extracao_registra_falha_da_api_antes_de_parar():
+    extracao = (RAIZ / "src" / "01_extracao_landing.py").read_text(encoding="utf-8")
+    assert "except ErroSGS" in extracao and '"FALHA"' in extracao and "raise\n" in extracao
+
+
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z.]{2,}")
+HOST_WORKSPACE = re.compile(r"(dbc-[0-9a-f]{8}-[0-9a-f]{4}|adb-\d{6,})\.", re.I)
+EMAILS_FICTICIOS = {"fulano@empresa.com"}          # usados de propósito no teste da limpeza de mensagens
+
+
+def test_nenhum_arquivo_publica_email_ou_endereco_do_workspace():
+    for arquivo in RAIZ.rglob("*"):
+        texto = arquivo.suffix in {".py", ".yml", ".md", ".toml", ".txt", ".html", ".json"}
+        fora = PASTAS_FORA_DO_PROJETO.intersection(arquivo.relative_to(RAIZ).parts) or ".databricks" in arquivo.parts
+        if arquivo.is_file() and texto and not fora:
+            conteudo = arquivo.read_text(encoding="utf-8")
+            assert set(EMAIL.findall(conteudo)) <= EMAILS_FICTICIOS, arquivo
+            assert not HOST_WORKSPACE.search(conteudo), arquivo

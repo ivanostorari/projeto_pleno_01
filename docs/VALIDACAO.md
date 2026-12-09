@@ -3,16 +3,25 @@
 > Números e linhas de log copiados da execução real no workspace (saída dos notebooks exportada com
 > `databricks jobs export-run` e consultas na Silver/Gold pelo SQL warehouse). Nada foi inventado.
 
-- **Data da execução:** 09/12/2026
+- **Data das execuções:** 09/12/2026
 - **Workspace:** Databricks Free Edition (compute serverless)
-- **Job:** `[dev programadordev41] sgs_lakehouse` (job_id `520076079106532`)
-- **1ª execução:** `run_id = 826305854092693` · duração 2 min 29 s · tarefas 10/10 com sucesso
-- **2ª execução (idempotência):** `run_id = 417422651543487` · duração 1 min 57 s · tarefas 10/10 com sucesso
+- **Job:** `[dev <usuário>] sgs_lakehouse` (job_id `520076079106532`)
+
+| Rodada | Execução | `run_id` | Início | Duração | Resultado |
+|---|---|---|---|---|---|
+| Versão original | 1ª | `826305854092693` | 11:49 | 2 min 29 s | 10/10 tarefas com sucesso |
+| Versão original | 2ª (idempotência) | `417422651543487` | 11:52 | 1 min 57 s | 10/10 tarefas com sucesso |
+| **Após o plano de correção** | 1ª | `112465565197798` | 14:47 | 3 min 42 s | **11/11** tarefas com sucesso |
+| **Após o plano de correção** | 2ª (idempotência) | `51724468635265` | 14:51 | 12 min 45 s | **11/11** tarefas com sucesso |
+| Após o plano de correção | teste de falha (`anos_historico=0`) | `789233037245433` | 15:06 | — | falhou **de propósito**; falha registrada pela auditoria |
+
+Horários de Brasília. A seção **8** traz as evidências das execuções após o plano de correção (versão atual do
+código). As seções 0 a 7 são da versão original e continuam valendo como histórico.
 
 ![Tarefas do Job em verde](images/job_run.png)
 
-*As 10 tarefas da 1ª execução (`run_id = 826305854092693`) terminaram em sucesso. A 2ª execução teve o mesmo
-grafo e também 10/10 tarefas com sucesso.*
+*As 10 tarefas da 1ª execução da versão original (`run_id = 826305854092693`) terminaram em sucesso. Na versão
+atual o grafo ganhou a 11ª tarefa, `auditoria`.*
 
 ## 0. Teste de acesso à API (antes de rodar o Job)
 
@@ -101,7 +110,9 @@ Linha impressa pela tarefa `silver`:
 | 1 | `MERGE` | 1ª | 2026-12-09 15:51:41 | 3728 | 0 |
 | 2 | `MERGE` | 2ª | 2026-12-09 15:54:01 | **0** | **0** |
 
-![Histórico Delta da Silver](images/silver_describe_history.png)
+> A tabela acima foi copiada do resultado real de `DESCRIBE HISTORY lakehouse_sgs.silver.sgs_valores`, consultado
+> pelo SQL warehouse. O print da tela ainda não foi anexado; quando for, ficará em
+> `docs/images/silver_describe_history.png`. A versão completa do histórico, até a versão 4, está na seção 8.3.
 
 ## 4. Gold contra a Silver
 
@@ -130,20 +141,20 @@ Databricks CLI v1.30.0, perfil `dev` autenticado pelo navegador (`databricks aut
 Name: lakehouse_sgs
 Target: dev
 Workspace:
-  User: programadordev41@gmail.com
-  Path: /Workspace/Users/programadordev41@gmail.com/.bundle/lakehouse_sgs/dev
+  User: <seu-email>
+  Path: /Workspace/Users/<seu-email>/.bundle/lakehouse_sgs/dev
 
 Validation OK!
 
 > databricks bundle deploy -p dev
-Uploading bundle files to /Workspace/Users/programadordev41@gmail.com/.bundle/lakehouse_sgs/dev/files...
+Uploading bundle files to /Workspace/Users/<seu-email>/.bundle/lakehouse_sgs/dev/files...
 Created jobs.sgs_lakehouse
 Resources: 1 created, 0 changed, 0 deleted, 0 unchanged
 
 > databricks bundle run sgs_lakehouse -p dev
-2026-12-09 11:49:50 "[dev programadordev41] sgs_lakehouse" QUEUED
-2026-12-09 11:49:54 "[dev programadordev41] sgs_lakehouse" RUNNING
-2026-12-09 11:52:27 "[dev programadordev41] sgs_lakehouse" TERMINATED SUCCESS
+2026-12-09 11:49:50 "[dev <usuário>] sgs_lakehouse" QUEUED
+2026-12-09 11:49:54 "[dev <usuário>] sgs_lakehouse" RUNNING
+2026-12-09 11:52:27 "[dev <usuário>] sgs_lakehouse" TERMINATED SUCCESS
 ```
 
 ## 6. Resposta à pergunta de negócio
@@ -173,3 +184,185 @@ O relatório HTML gerado pela tarefa `relatorio_html` nesta execução está em 
 | A 1ª tentativa de `bundle deploy` falhou com `Organization ... has been cancelled or is not active yet (403 PERMISSION_DENIED)` | A conta do Free Edition ainda estava ativando. Depois de abrir o workspace no navegador, o mesmo `deploy` funcionou sem mudar nada no projeto |
 | Teste local de segredos acusava arquivos de um `.venv` dentro do projeto | O teste passou a ignorar ambientes virtuais e caches (commit "Testes: varredura de segredos ignora ambientes virtuais e caches") |
 | Testes Spark locais pulados no PC (Java 8; o PySpark 4 precisa de Java 17) | Rodam no CI do GitHub (Java 17), que passou |
+
+## 8. Execuções após o plano de correção (versão atual)
+
+Mesmo Job, já com as correções: regras R1 a R9, tabela de rejeitados, métricas de qualidade, juro real pela
+relação de Fisher, `gold.selic_ipca_mensal` e a tarefa `auditoria`. Comandos usados:
+
+```
+> databricks bundle validate -p dev
+> databricks bundle deploy -p dev
+> databricks bundle run sgs_lakehouse -p dev   (duas vezes)
+```
+
+### 8.1 Landing e Bronze
+
+A API devolveu **1490** cotações do dólar, uma a mais que de manhã (entrou a cotação de 09/12). Selic e IPCA não
+mudaram (2169 e 70). Log da tarefa `extracao_dolar_venda` na 1ª execução:
+
+```
+Série 1 (dolar_venda) de 2021-01-01 até 2026-12-09
+OK · /Volumes/lakehouse_sgs/bronze/landing/sgs/serie=1/extracao=20261209T184814Z.jsonl
+     API: 1490 registros = volume: 1490 linhas
+```
+
+A Bronze guarda todas as extrações (é histórico). Por isso ela cresce a cada execução:
+
+| Série | Bronze após a 1ª | Bronze após a 2ª |
+|---|---:|---:|
+| 1 · dólar | 4468 (3 arquivos) | 5958 (4 arquivos) |
+| 432 · Selic | 6507 | 8676 |
+| 433 · IPCA | 210 | 280 |
+| **Total** | **11185** | **14914** |
+
+### 8.2 Silver: regras, rejeitados e métricas
+
+Log da tarefa `silver` na 1ª execução (a 2ª é igual, com os números da coluna da direita acima):
+
+```
+Bronze: 11185 linhas em 3 série(s)
+R7 integridade do código da série: 0 linha(s) violam -> saem da Silver e vão para silver.sgs_rejeitados
+R1 chave sem nulo: data_ref válida: 0 linha(s) violam -> saem da Silver e vão para silver.sgs_rejeitados
+R6 valor presente (não nulo nem vazio): 0 linha(s) violam -> saem da Silver e vão para silver.sgs_rejeitados
+R2 valor numérico: 0 linha(s) violam -> saem da Silver e vão para silver.sgs_rejeitados
+R3 data_ref não está no futuro: 0 linha(s) violam -> saem da Silver e vão para silver.sgs_rejeitados
+R8 mesma data com valores diferentes na mesma extração: 0 linha(s) violam -> saem da Silver e vão para silver.sgs_rejeitados
+R9 cópia repetida da mesma data na mesma extração: 0 linha(s) violam -> saem da Silver e vão para silver.sgs_rejeitados
+R4 valor no intervalo plausível: 0 linha(s) violam -> ficam com marca dq_valor_plausivel = false
+Escopo: 11185 linhas na bronze
+  - 0 saem por regra de qualidade (gravadas em `lakehouse_sgs`.silver.sgs_rejeitados)
+  - 7456 saem por repetição (mesma série e data em extrações diferentes)
+  = 3729 linhas candidatas à Silver
+Rejeitados: 0 linha(s) nesta execução · 0 nova(s) em `lakehouse_sgs`.silver.sgs_rejeitados
+Série 1: 4468 avaliadas · 4468 aprovadas · 0 rejeitadas · taxa de aprovação 100.00%
+Série 432: 6507 avaliadas · 6507 aprovadas · 0 rejeitadas · taxa de aprovação 100.00%
+Série 433: 210 avaliadas · 210 aprovadas · 0 rejeitadas · taxa de aprovação 100.00%
+Silver contra a Bronze:
+  bronze 11185 = 0 saíram por regra + 7456 por repetição + 3729 na Silver
+OK · `lakehouse_sgs`.silver.sgs_valores: 3729 linhas no total
+```
+
+- A API do Banco Central não mandou nenhum dado ruim nessas execuções, então **nenhuma** linha foi rejeitada
+  (`SELECT count(*) FROM lakehouse_sgs.silver.sgs_rejeitados` → `0`). As regras que rejeitam são provadas pelos
+  testes com dados ruins de propósito (`tests/test_spark_local.py`, `tests/test_silver_regras.py`, rodados no CI).
+- A 2ª execução teve 14914 = 0 + 11185 + 3729, com taxa de aprovação de 100,00% nas três séries
+  (5958, 8676 e 280 linhas avaliadas).
+
+### 8.3 Idempotência do `MERGE`
+
+```
+1ª execução (após correção):  MERGE: 1 inseridas · 0 atualizadas · 1 afetadas no total
+2ª execução (após correção):  MERGE: 0 inseridas · 0 atualizadas · 0 afetadas no total
+```
+
+A 1ª inseriu **só** a cotação nova do dólar de 09/12. As 3728 linhas que já estavam na Silver não foram
+reescritas, mesmo com o código novo. A 2ª, com os mesmos dados, não mexeu em nada.
+
+`DESCRIBE HISTORY lakehouse_sgs.silver.sgs_valores` completo:
+
+| Versão | Operação | Execução | Horário (UTC) | Inseridas | Atualizadas |
+|---:|---|---|---|---:|---:|
+| 0 | `CREATE TABLE` | original, 1ª | 2026-12-09 15:51:15 | — | — |
+| 1 | `MERGE` | original, 1ª | 2026-12-09 15:51:41 | 3728 | 0 |
+| 2 | `MERGE` | original, 2ª | 2026-12-09 15:54:01 | 0 | 0 |
+| 3 | `MERGE` | corrigida, 1ª | 2026-12-09 18:49:49 | 1 | 0 |
+| 4 | `MERGE` | corrigida, 2ª | 2026-12-09 18:53:03 | **0** | **0** |
+
+### 8.4 Gold contra a Silver
+
+Log da tarefa `gold` (igual nas duas execuções):
+
+```
+OK   dolar_mensal.n_cotacoes = silver (série 1): gold 1490 · silver 1490
+OK   juro_real_anual.meses_ipca = silver (série 433): gold 70 · silver 70
+OK   juro_real_anual.dias_selic = silver (série 432): gold 2169 · silver 2169
+OK   selic_ipca_mensal.meses_ipca = silver (série 433): gold 70 · silver 70
+OK   selic_ipca_mensal.dias_selic = silver (série 432): gold 2169 · silver 2169
+OK   juro_real_anual.dias_selic_periodo = dias corridos dos meses com IPCA: gold 2130 · silver 2130
+```
+
+As 8 tabelas de Silver e Gold têm `COMMENT` (conferido em `information_schema.tables`).
+
+### 8.5 Juro real pela relação de Fisher
+
+`gold.juro_real_anual`, com a Selic acumulada **só nos meses que já têm IPCA**:
+
+| Ano | IPCA acumulado | Selic acumulada no período | **Juro real (Fisher)** | Cálculo antigo (Selic média − IPCA) |
+|---:|---:|---:|---:|---:|
+| 2021 | 10,06% | 4,51% | **−5,04%** | −5,02% |
+| 2022 | 5,78% | 12,54% | **+6,38%** | +6,39% |
+| 2023 | 4,62% | 13,29% | **+8,29%** | +8,29% |
+| 2024 | 4,83% | 10,94% | **+5,83%** | +5,83% |
+| 2025 | 4,26% | 14,41% | **+9,73%** | +9,74% |
+| 2026 (01/01 a 31/10, parcial) | 4,10% | 11,89% | **+7,49%** | +9,86% |
+
+Nos anos fechados os dois cálculos quase coincidem. Em 2026 o cálculo antigo **exagerava** o juro real
+(+9,86% contra +7,49%): comparava a Selic de um ano inteiro com o IPCA de só 10 meses. A resposta à pergunta de
+negócio não muda: a Selic perdeu da inflação só em 2021 e ganhou de 2022 em diante.
+
+`gold.selic_ipca_mensal`, último mês com IPCA (out/2026): IPCA no mês 0,14%, IPCA em 12 meses 4,63%,
+Selic meta no fim do mês 13,75%.
+
+### 8.6 Auditoria (`silver.pipeline_execucoes`)
+
+Cada tarefa grava a própria linha. A tarefa `auditoria` roda sempre no fim (`run_if: ALL_DONE`), confere pela API
+de Jobs e grava as tarefas que não conseguiram se registrar. Linhas da 2ª execução (`run_id = 51724468635265`):
+
+| Tarefa | Status | Duração (s) | Lidos | Gravados | Rejeitados |
+|---|---|---:|---:|---:|---:|
+| setup | SUCESSO | 3,1 | 0 | 0 | — |
+| extracao_dolar_venda | SUCESSO | 9,8 | 1490 | 1490 | — |
+| extracao_ipca_mensal | SUCESSO | 9,0 | 70 | 70 | — |
+| extracao_selic_meta | SUCESSO | 4,9 | 2169 | 2169 | — |
+| bronze_ipca_mensal | SUCESSO | 5,9 | 280 | 280 | — |
+| bronze_selic_meta | SUCESSO | 8,0 | 8676 | 8676 | — |
+| bronze_dolar_venda | SUCESSO | 6,2 | 5958 | 5958 | — |
+| silver | SUCESSO | 39,8 | 14914 | 0 | 0 |
+| gold | SUCESSO | 19,4 | 3729 | 150 | — |
+| relatorio_html | SUCESSO | **607,3** | 103 | 1 | — |
+| auditoria | SUCESSO | 3,0 | — | — | — |
+
+```
+11 tarefa(s) na execução 51724468635265 · 0 registrada(s) agora pela auditoria
+OK · execução 51724468635265: todas as tarefas terminaram com sucesso
+```
+
+**Por que a 2ª execução levou 12 min 45 s:** só a tarefa `relatorio_html` demorou (607 s contra 7 s na 1ª). O
+tempo inteiro ficou na célula que consulta a Gold. As mesmas consultas, rodadas no SQL warehouse, levam de 2 a
+7 s cada, e o código não mudou entre as duas execuções. Foi lentidão pontual do serverless do Free Edition,
+não erro do projeto. A auditoria registrou a duração, então fica visível.
+
+### 8.7 Teste do caminho de falha
+
+Para provar que uma falha fica registrada, rodei o Job com um parâmetro inválido:
+
+```
+> databricks bundle run sgs_lakehouse -p dev --params anos_historico=0
+ValueError: anos_historico precisa ser pelo menos 1
+Error: Task extracao_ipca_mensal failed!
+```
+
+Resultado em `silver.pipeline_execucoes` para o `run_id = 789233037245433`:
+
+| Tarefa | Status | Quem registrou | Mensagem |
+|---|---|---|---|
+| setup | SUCESSO | a própria tarefa | — |
+| extracao_dolar_venda, extracao_ipca_mensal, extracao_selic_meta | FALHA (3 tentativas cada) | auditoria | `Workload failed, see run output for details` |
+| bronze_*, silver, gold, relatorio_html | PULADA | auditoria | `An upstream task failed.` |
+| auditoria | FALHA (2 tentativas) | auditoria | `tarefas sem sucesso: bronze_dolar_venda, ...` |
+
+- As tarefas que quebraram antes de conseguir gravar a própria linha foram registradas pela `auditoria`.
+- A `auditoria` termina com erro de propósito quando alguma tarefa não teve sucesso, para o Job não aparecer
+  verde.
+- O Job não configura retentativas. As tentativas repetidas vieram do próprio Databricks serverless.
+- Nenhuma tabela de dados foi alterada: a falha aconteceu antes da Bronze.
+
+### 8.8 Onde travou (rodada de correção)
+
+| Problema | Como foi resolvido |
+|---|---|
+| Testes Spark locais não abriam no Windows (`JAVA_GATEWAY_EXITED`) por causa do acento no caminho da pasta temporária | Rodar os testes com uma pasta temporária sem acento e o Java 17 |
+| Testes com Delta precisam do `winutils` no Windows | Ficam pulados no PC e são **obrigatórios** no CI (Linux), com `EXIGIR_DELTA=1` |
+| A máscara de segredos estragava o texto `<token>` dos exemplos | Corrigida a expressão regular e criado um teste para esse caso |
+| `relatorio_html` levou 607 s na 2ª execução | Lentidão pontual do serverless (ver 8.6). Registrado, sem mudança no código |

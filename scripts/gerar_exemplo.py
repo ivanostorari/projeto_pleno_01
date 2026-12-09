@@ -19,7 +19,7 @@ from relatorio_html import gerar_html  # noqa: E402
 AVISO = "EXEMPLO COM DADOS FICTÍCIOS: gerado só para mostrar o layout. O relatório real é criado pelo Job do Databricks."
 
 
-def dados_ficticios() -> tuple[list[dict], list[dict], list[dict]]:
+def dados_ficticios() -> tuple[list[dict], list[dict], list[dict], dict]:
     azar = random.Random(2026)
     dolar, fechamento = [], 5.0
     for i in range(36):
@@ -36,8 +36,12 @@ def dados_ficticios() -> tuple[list[dict], list[dict], list[dict]]:
     for ano, meses in ((2023, 12), (2024, 12), (2025, 12), (2026, 10)):
         ipca = round(azar.uniform(3.8, 5.6), 2) if meses == 12 else round(azar.uniform(3.0, 4.2), 2)
         selic = round(azar.uniform(10.0, 14.0), 2)
+        selic_periodo = round(((1 + selic / 100) ** (meses / 12) - 1) * 100, 2)
         juro.append({
-            "ano": ano, "meses_ipca": meses, "dias_selic": azar.randint(3, 9), "ipca_acumulado_pct": ipca,
+            "ano": ano, "meses_ipca": meses, "dias_selic": 365, "dias_selic_periodo": 30 * meses,
+            "periodo_inicio": date(ano, 1, 1), "periodo_fim": date(ano, meses, 28),
+            "ipca_acumulado_pct": ipca, "selic_acumulada_periodo_pct": selic_periodo,
+            "juro_real_pct": round(((1 + selic_periodo / 100) / (1 + ipca / 100) - 1) * 100, 2),
             "selic_meta_media_pct": selic, "selic_meta_fim_pct": selic,
             "juro_real_aprox_pct": round(((1 + selic / 100) / (1 + ipca / 100) - 1) * 100, 2), "ano_completo": meses == 12,
         })
@@ -48,13 +52,27 @@ def dados_ficticios() -> tuple[list[dict], list[dict], list[dict]]:
              "R5": "R5 chave sem repetição"}
     qualidade = [{"regra": nomes[r], "serie_codigo": 0 if r == "R5" else s, "linhas_violadoras": 0, "decisao": decisao[r]}
                  for r in nomes for s in ((0,) if r == "R5" else (1, 432, 433))]
-    return dolar, juro, qualidade
+    mensal = []
+    for i in range(36):
+        mes = date(2023 + i // 12, i % 12 + 1, 1)
+        mensal.append({"mes": mes, "ipca_mensal_pct": round(azar.uniform(0.1, 0.6), 2),
+                       "ipca_12m_pct": None if i < 11 else round(azar.uniform(3.8, 5.2), 2),
+                       "selic_meta_fim_mes_pct": round(13.75 - i * 0.1, 2)})
+    metricas = [{"serie_codigo": s, "avaliados": n, "aprovados": n - r, "rejeitados": r, "marcados_implausiveis": 0,
+                 "taxa_aprovacao_pct": round((n - r) / n * 100, 2)} for s, n, r in ((1, 750, 2), (432, 1095, 0), (433, 36, 1))]
+    execucao = [{"tarefa": t, "status": "SUCESSO", "inicio": datetime(2026, 12, 8, 9, i), "duracao_s": 15.0 + i,
+                 "registros_lidos": 100, "registros_gravados": 100, "registros_rejeitados": 0}
+                for i, t in enumerate(("setup", "extracao_dolar_venda", "bronze_dolar_venda", "silver", "gold"))]
+    fontes = [{"serie_codigo": 1, "serie_nome": "dolar_venda", "de": date(2023, 1, 2), "ate": date(2025, 12, 30), "linhas": 750},
+              {"serie_codigo": 432, "serie_nome": "selic_meta", "de": date(2023, 1, 1), "ate": date(2025, 12, 31), "linhas": 1095},
+              {"serie_codigo": 433, "serie_nome": "ipca_mensal", "de": date(2023, 1, 1), "ate": date(2025, 12, 1), "linhas": 36}]
+    return dolar, juro, qualidade, {"mensal": mensal, "metricas": metricas, "execucao": execucao, "fontes": fontes}
 
 
 def gerar() -> str:
-    dolar, juro, qualidade = dados_ficticios()
-    meta = {"catalogo": "lakehouse_sgs", "gerado_em": datetime(2026, 12, 8, 9, 0), "aviso": AVISO}
-    return gerar_html(dolar, juro, qualidade, meta)
+    dolar, juro, qualidade, extras = dados_ficticios()
+    meta = {"catalogo": "lakehouse_sgs", "gerado_em": datetime(2026, 12, 8, 9, 0), "aviso": AVISO, "job_run_id": "123"}
+    return gerar_html(dolar, juro, qualidade, meta, **extras)
 
 
 if __name__ == "__main__":

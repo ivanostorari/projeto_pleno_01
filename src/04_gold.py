@@ -1,17 +1,35 @@
 # Databricks notebook source
 # MAGIC %md
 # MAGIC # 04 · Gold
-# MAGIC Duas tabelas, cada uma responde a uma pergunta, e cada uma é **conferida contra a Silver** (a soma tem que bater).
+# MAGIC Três tabelas, cada uma responde a uma pergunta, e cada uma é **conferida contra a Silver** (a soma tem que bater).
 # MAGIC 1. `gold.dolar_mensal`: **como o dólar variou mês a mês?**
 # MAGIC 2. `gold.juro_real_anual`: **a Selic ganhou da inflação em cada ano?**
+# MAGIC 3. `gold.selic_ipca_mensal`: **como a Selic e a inflação evoluíram mês a mês?**
 # MAGIC
 # MAGIC Só entram linhas com `dq_valor_plausivel = true`.
+# MAGIC
+# MAGIC **Metodologia do juro real (relação de Fisher), sempre no mesmo período:**
+# MAGIC `juro_real_pct = ((1 + Selic_período / 100) / (1 + IPCA_período / 100) - 1) × 100`
+# MAGIC - **Período:** os meses do ano que têm IPCA publicado (`periodo_inicio` a `periodo_fim`). Ano completo = 12 meses.
+# MAGIC - **IPCA_período:** variações mensais compostas: `Π(1 + ipca_mês/100) - 1`.
+# MAGIC - **Selic_período:** a meta Selic de cada dia (taxa ao ano) capitalizada dia a dia nesse mesmo período:
+# MAGIC   `Π(1 + meta_dia/100)^(1/dias_do_ano) - 1`. Exemplo: meta de 12% o ano todo e IPCA de 5% → juro real de 6,67%.
+# MAGIC - **Limitação:** a série 432 é a **meta** definida pelo Copom, não a taxa efetivamente praticada (Selic over),
+# MAGIC   que costuma ficar alguns centésimos abaixo; o resultado é uma aproximação do juro real realizado.
+# MAGIC - `juro_real_aprox_pct` (média anual da meta × IPCA acumulado) fica só como referência: em ano parcial compara
+# MAGIC   uma taxa de 12 meses com inflação de menos meses e **não** deve ser usado para concluir.
 
 # COMMAND ----------
 
 dbutils.widgets.text("catalogo", "lakehouse_sgs")
+dbutils.widgets.text("job_run_id", "manual")
+dbutils.widgets.text("tarefa", "gold")
 catalogo = dbutils.widgets.get("catalogo")
 S = f"`{catalogo}`.silver.sgs_valores"
+
+from observabilidade import agora_utc, linha, registrar  # noqa: E402
+
+t_inicio = agora_utc()
 
 
 # COMMAND ----------
@@ -50,27 +68,78 @@ FROM mensal
 
 spark.sql(f"""
 CREATE OR REPLACE TABLE `{catalogo}`.gold.juro_real_anual
-COMMENT 'Pergunta: a Selic ganhou da inflação em cada ano? Uma linha por ano (IPCA acumulado x meta Selic média). Anos com menos de 12 meses de IPCA são parciais (ano_completo = false).'
+COMMENT 'Pergunta: a Selic ganhou da inflação em cada ano? Uma linha por ano. juro_real_pct = Fisher entre a meta Selic capitalizada dia a dia e o IPCA acumulado, ambos nos meses com IPCA publicado (periodo_inicio a periodo_fim). juro_real_aprox_pct (média anual da meta) é só referência. Anos com menos de 12 meses de IPCA são parciais (ano_completo = false).'
 AS
 WITH ipca AS (
   SELECT year(data_ref) AS ano, count(*) AS meses_ipca,
+         min(data_ref) AS ipca_de, max(data_ref) AS ipca_ate,
          (exp(sum(ln(1 + valor / 100))) - 1) * 100 AS ipca_acumulado_pct
   FROM {S} WHERE serie_codigo = 433 AND dq_valor_plausivel GROUP BY year(data_ref)
+), meses_com_ipca AS (
+  SELECT DISTINCT date_trunc('MONTH', data_ref) AS mes
+  FROM {S} WHERE serie_codigo = 433 AND dq_valor_plausivel
 ), selic AS (
   SELECT year(data_ref) AS ano, count(*) AS dias_selic,
          avg(valor) AS selic_meta_media_pct, max_by(valor, data_ref) AS selic_meta_fim_pct
   FROM {S} WHERE serie_codigo = 432 AND dq_valor_plausivel GROUP BY year(data_ref)
+), selic_periodo AS (
+  SELECT year(sv.data_ref) AS ano, count(*) AS dias_selic_periodo,
+         (exp(sum(ln(1 + sv.valor / 100) / dayofyear(make_date(year(sv.data_ref), 12, 31)))) - 1) * 100
+           AS selic_acumulada_periodo_pct
+  FROM {S} sv JOIN meses_com_ipca m ON date_trunc('MONTH', sv.data_ref) = m.mes
+  WHERE sv.serie_codigo = 432 AND sv.dq_valor_plausivel
+  GROUP BY year(sv.data_ref)
 )
 SELECT coalesce(i.ano, s.ano) AS ano,
        coalesce(i.meses_ipca, 0) AS meses_ipca,
        coalesce(s.dias_selic, 0) AS dias_selic,
+       coalesce(p.dias_selic_periodo, 0) AS dias_selic_periodo,
+       CAST(i.ipca_de AS DATE) AS periodo_inicio,
+       last_day(i.ipca_ate) AS periodo_fim,
        CAST(i.ipca_acumulado_pct AS DECIMAL(10,2)) AS ipca_acumulado_pct,
+       CAST(p.selic_acumulada_periodo_pct AS DECIMAL(10,2)) AS selic_acumulada_periodo_pct,
+       CAST(((1 + p.selic_acumulada_periodo_pct / 100) / (1 + i.ipca_acumulado_pct / 100) - 1) * 100 AS DECIMAL(10,2))
+         AS juro_real_pct,
        CAST(s.selic_meta_media_pct AS DECIMAL(10,2)) AS selic_meta_media_pct,
        s.selic_meta_fim_pct,
        CAST(((1 + s.selic_meta_media_pct / 100) / (1 + i.ipca_acumulado_pct / 100) - 1) * 100 AS DECIMAL(10,2))
          AS juro_real_aprox_pct,
        coalesce(i.meses_ipca, 0) = 12 AS ano_completo
 FROM ipca i FULL OUTER JOIN selic s ON i.ano = s.ano
+LEFT JOIN selic_periodo p ON p.ano = coalesce(i.ano, s.ano)
+""")
+
+# COMMAND ----------
+
+# MAGIC %md ### Tabela 3: como a Selic e a inflação evoluíram mês a mês?
+# MAGIC IPCA do mês, IPCA acumulado em 12 meses (só quando há os 12 meses) e a meta Selic no último dia do mês.
+
+# COMMAND ----------
+
+spark.sql(f"""
+CREATE OR REPLACE TABLE `{catalogo}`.gold.selic_ipca_mensal
+COMMENT 'Pergunta: como a Selic e a inflação evoluíram mês a mês? Uma linha por mês: IPCA do mês, IPCA acumulado em 12 meses (nulo sem 12 meses de dado) e meta Selic no último dia do mês, a partir da Silver (séries 432 e 433).'
+AS
+WITH ipca AS (
+  SELECT date_trunc('MONTH', data_ref) AS mes, valor AS ipca_mensal_pct
+  FROM {S} WHERE serie_codigo = 433 AND dq_valor_plausivel
+), selic AS (
+  SELECT date_trunc('MONTH', data_ref) AS mes, count(*) AS dias_selic,
+         max_by(valor, data_ref) AS selic_meta_fim_mes_pct
+  FROM {S} WHERE serie_codigo = 432 AND dq_valor_plausivel
+  GROUP BY date_trunc('MONTH', data_ref)
+), juntos AS (
+  SELECT coalesce(i.mes, s.mes) AS mes, i.ipca_mensal_pct, s.selic_meta_fim_mes_pct,
+         CASE WHEN i.mes IS NULL THEN 0 ELSE 1 END AS meses_ipca, coalesce(s.dias_selic, 0) AS dias_selic
+  FROM ipca i FULL OUTER JOIN selic s ON i.mes = s.mes
+)
+SELECT CAST(mes AS DATE) AS mes, ipca_mensal_pct,
+       CASE WHEN count(ipca_mensal_pct) OVER doze_meses = 12
+            THEN CAST((exp(sum(ln(1 + ipca_mensal_pct / 100)) OVER doze_meses) - 1) * 100 AS DECIMAL(10,2))
+       END AS ipca_12m_pct,
+       selic_meta_fim_mes_pct, meses_ipca, dias_selic
+FROM juntos
+WINDOW doze_meses AS (ORDER BY mes RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW)
 """)
 
 # COMMAND ----------
@@ -89,7 +158,20 @@ conferencias = {
         somar_gold(f"SELECT sum(meses_ipca) FROM `{catalogo}`.gold.juro_real_anual"), contar_silver(433)),
     "juro_real_anual.dias_selic = silver (série 432)": (
         somar_gold(f"SELECT sum(dias_selic) FROM `{catalogo}`.gold.juro_real_anual"), contar_silver(432)),
+    "selic_ipca_mensal.meses_ipca = silver (série 433)": (
+        somar_gold(f"SELECT sum(meses_ipca) FROM `{catalogo}`.gold.selic_ipca_mensal"), contar_silver(433)),
+    "selic_ipca_mensal.dias_selic = silver (série 432)": (
+        somar_gold(f"SELECT sum(dias_selic) FROM `{catalogo}`.gold.selic_ipca_mensal"), contar_silver(432)),
 }
+# A Selic do período tem que cobrir TODOS os dias dos meses com IPCA (a meta vem um valor por dia corrido);
+# se faltar dia, a Selic acumulada sairia menor que a real e o juro real ficaria errado.
+dias_do_periodo = spark.sql(f"""
+    SELECT sum(day(last_day(mes))) FROM (
+      SELECT DISTINCT date_trunc('MONTH', data_ref) AS mes FROM {S} WHERE serie_codigo = 433 AND dq_valor_plausivel)
+""").collect()[0][0] or 0
+conferencias["juro_real_anual.dias_selic_periodo = dias corridos dos meses com IPCA"] = (
+    somar_gold(f"SELECT sum(dias_selic_periodo) FROM `{catalogo}`.gold.juro_real_anual"), int(dias_do_periodo))
+
 erros = []
 for nome, (gold, silver) in conferencias.items():
     print(f"{'OK  ' if gold == silver else 'ERRO'} {nome}: gold {gold} · silver {silver}")
@@ -98,7 +180,13 @@ for nome, (gold, silver) in conferencias.items():
 if erros:
     raise ValueError(f"A Gold não bate com a Silver: {erros}")
 
+lidas = spark.sql(f"SELECT count(*) FROM {S} WHERE dq_valor_plausivel").collect()[0][0]
+gravadas = sum(spark.table(f"`{catalogo}`.gold.{t}").count() for t in ("dolar_mensal", "juro_real_anual", "selic_ipca_mensal"))
+registrar(spark, catalogo, [linha(dbutils.widgets.get("job_run_id"), dbutils.widgets.get("tarefa"), t_inicio,
+                                  agora_utc(), "SUCESSO", lidos=int(lidas), gravados=int(gravadas))])
+
 # COMMAND ----------
 
 display(spark.table(f"`{catalogo}`.gold.dolar_mensal").orderBy("mes", ascending=False).limit(12))
 display(spark.table(f"`{catalogo}`.gold.juro_real_anual").orderBy("ano", ascending=False))
+display(spark.table(f"`{catalogo}`.gold.selic_ipca_mensal").orderBy("mes", ascending=False).limit(12))
