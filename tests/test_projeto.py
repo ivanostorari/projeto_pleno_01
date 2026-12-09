@@ -88,10 +88,14 @@ def test_gold_tem_duas_tabelas_com_create_e_comment_em_sql():
 SEGREDO = re.compile(r"(api[_-]?key|token|secret|senha|password)\s*[:=]\s*['\"]?[A-Za-z0-9_\-]{12,}", re.I)
 
 
+PASTAS_FORA_DO_PROJETO = {".git", ".venv", "venv", "env", "__pycache__", ".pytest_cache", ".ruff_cache"}
+
+
 def test_nenhum_arquivo_do_projeto_tem_cara_de_segredo():
     for arquivo in RAIZ.rglob("*"):
         texto = arquivo.suffix in {".py", ".yml", ".md", ".toml", ".txt"}
-        if arquivo.is_file() and texto and ".git/" not in str(arquivo):
+        fora = PASTAS_FORA_DO_PROJETO.intersection(arquivo.relative_to(RAIZ).parts)
+        if arquivo.is_file() and texto and not fora:
             assert not SEGREDO.search(arquivo.read_text(encoding="utf-8")), arquivo
 
 
