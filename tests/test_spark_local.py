@@ -113,3 +113,40 @@ def test_gold_juro_real(spark):
     assert r[2025].meses_ipca == 1 and r[2025].ano_completo is False
     assert sum(x.meses_ipca for x in r.values()) == 13              # a Gold bate com a Silver
     assert sum(x.dias_selic for x in r.values()) == 3
+    assert r[2025].dias_selic_periodo == 0                          # a Selic de março está fora do mês com IPCA
+
+
+def selic_diaria(inicio: str, fim: str, taxa: str) -> list:
+    """Uma linha por dia corrido, como a série 432 (meta Selic) vem da API."""
+    from datetime import timedelta
+    dia, ultimo, linhas = d(inicio), d(fim), []
+    while dia <= ultimo:
+        linhas.append((432, dia, Decimal(taxa), True))
+        dia += timedelta(days=1)
+    return linhas
+
+
+def test_gold_juro_real_pela_relacao_de_fisher_no_mesmo_periodo(spark):
+    """Exemplo do plano de correção: Selic de 12% e IPCA de 5% no mesmo ano -> juro real de 6,67%."""
+    ipca_mensal = Decimal(str(round((1.05 ** (1 / 12) - 1) * 100, 6)))   # 12 meses que compõem 5%
+    ipca = [(433, d(f"2024-{m:02d}-01"), ipca_mensal, True) for m in range(1, 13)]
+    silver(spark, ipca + selic_diaria("2024-01-01", "2024-12-31", "12"))
+    r = spark.sql(SELECT_JURO_REAL).collect()[0]
+    assert r.ipca_acumulado_pct == Decimal("5.00")
+    assert r.selic_acumulada_periodo_pct == Decimal("12.00")        # meta constante capitalizada no ano inteiro
+    assert r.juro_real_pct == Decimal("6.67")                       # (1,12 / 1,05 - 1) * 100
+    assert r.dias_selic_periodo == 366 and r.ano_completo is True   # 2024 é bissexto
+    assert (str(r.periodo_inicio), str(r.periodo_fim)) == ("2024-01-01", "2024-12-31")
+
+
+def test_gold_ano_parcial_compara_selic_e_ipca_nos_mesmos_meses(spark):
+    """Com IPCA só de jan e fev, a Selic também só pode contar jan e fev (59 dias), não o ano inteiro."""
+    ipca = [(433, d("2025-01-01"), Decimal("0.5"), True), (433, d("2025-02-01"), Decimal("0.5"), True)]
+    silver(spark, ipca + selic_diaria("2025-01-01", "2025-03-10", "10"))
+    r = spark.sql(SELECT_JURO_REAL).collect()[0]
+    assert r.ano_completo is False and r.dias_selic == 69 and r.dias_selic_periodo == 59
+    assert str(r.periodo_fim) == "2025-02-28"
+    assert r.ipca_acumulado_pct == Decimal("1.00")                  # 1,005² - 1
+    assert r.selic_acumulada_periodo_pct == Decimal("1.55")         # 1,10^(59/365) - 1
+    assert r.juro_real_pct == Decimal("0.54")                       # (1,0155 / 1,010025 - 1) * 100
+    assert r.juro_real_aprox_pct == Decimal("8.91")                 # a média anual exagera em ano parcial

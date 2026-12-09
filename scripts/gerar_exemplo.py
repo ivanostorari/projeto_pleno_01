@@ -36,8 +36,12 @@ def dados_ficticios() -> tuple[list[dict], list[dict], list[dict]]:
     for ano, meses in ((2023, 12), (2024, 12), (2025, 12), (2026, 10)):
         ipca = round(azar.uniform(3.8, 5.6), 2) if meses == 12 else round(azar.uniform(3.0, 4.2), 2)
         selic = round(azar.uniform(10.0, 14.0), 2)
+        selic_periodo = round(((1 + selic / 100) ** (meses / 12) - 1) * 100, 2)
         juro.append({
-            "ano": ano, "meses_ipca": meses, "dias_selic": azar.randint(3, 9), "ipca_acumulado_pct": ipca,
+            "ano": ano, "meses_ipca": meses, "dias_selic": 365, "dias_selic_periodo": 30 * meses,
+            "periodo_inicio": date(ano, 1, 1), "periodo_fim": date(ano, meses, 28),
+            "ipca_acumulado_pct": ipca, "selic_acumulada_periodo_pct": selic_periodo,
+            "juro_real_pct": round(((1 + selic_periodo / 100) / (1 + ipca / 100) - 1) * 100, 2),
             "selic_meta_media_pct": selic, "selic_meta_fim_pct": selic,
             "juro_real_aprox_pct": round(((1 + selic / 100) / (1 + ipca / 100) - 1) * 100, 2), "ano_completo": meses == 12,
         })

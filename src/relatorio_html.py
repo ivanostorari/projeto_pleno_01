@@ -140,6 +140,13 @@ def _cartao(rotulo: str, valor: str, detalhe: str) -> str:
     )
 
 
+def _periodo(r: dict) -> str:
+    """'01/24 a 12/24' a partir de periodo_inicio e periodo_fim (vazio quando o ano não tem IPCA)."""
+    if not r.get("periodo_inicio") or not r.get("periodo_fim"):
+        return "—"
+    return f"{rotulo_mes(r['periodo_inicio'])} a {rotulo_mes(r['periodo_fim'])}"
+
+
 def _veredito(juro_real) -> str:
     if juro_real is None:
         return '<span class="selo neutro">sem dado</span>'
@@ -203,22 +210,22 @@ def gerar_html(dolar: list[dict], juro: list[dict], qualidade: list[dict], meta:
     completos = [a for a in juro if a["ano_completo"]]
     if completos:
         a = completos[-1]
-        cartoes.append(_cartao(f"Juro real em {a['ano']}", fmt(a["juro_real_aprox_pct"], 2, "%"),
-                               f"Selic média {fmt(a['selic_meta_media_pct'], 2, '%')} · IPCA {fmt(a['ipca_acumulado_pct'], 2, '%')}"))
+        cartoes.append(_cartao(f"Juro real em {a['ano']}", fmt(a["juro_real_pct"], 2, "%"),
+                               f"Selic {fmt(a['selic_acumulada_periodo_pct'], 2, '%')} · IPCA {fmt(a['ipca_acumulado_pct'], 2, '%')} no ano"))
 
     grafico1 = grafico_linha([r["mes"] for r in dolar], [num(r["fechamento"]) for r in dolar],
                              "Dólar (venda), fechamento mensal em reais") if dolar else '<p class="vazio">Sem dados.</p>'
     grafico2 = grafico_barras(
-        [{"ano": r["ano"], "ipca": num(r["ipca_acumulado_pct"]), "selic": num(r["selic_meta_media_pct"]),
+        [{"ano": r["ano"], "ipca": num(r["ipca_acumulado_pct"]), "selic": num(r["selic_acumulada_periodo_pct"]),
           "completo": bool(r["ano_completo"])} for r in juro],
-        "IPCA acumulado e Selic meta média por ano, em porcentagem")
+        "IPCA acumulado e Selic acumulada no mesmo período, por ano, em porcentagem")
 
     tabela_juro = _tabela(
         "gold.juro_real_anual: a Selic ganhou da inflação em cada ano?",
-        ["Ano", "Meses de IPCA", "IPCA acumulado", "Selic meta média", "Juro real aprox.", "Resultado"],
-        [[str(r["ano"]) + ("" if r["ano_completo"] else "*"), str(r["meses_ipca"]), fmt(r["ipca_acumulado_pct"], 2, "%"),
-          fmt(r["selic_meta_media_pct"], 2, "%"), fmt(r["juro_real_aprox_pct"], 2, "%"),
-          _veredito(r["juro_real_aprox_pct"])] for r in reversed(juro)])
+        ["Ano", "Período", "IPCA acumulado", "Selic no período", "Juro real (Fisher)", "Selic meta média", "Resultado"],
+        [[str(r["ano"]) + ("" if r["ano_completo"] else "*"), _periodo(r), fmt(r["ipca_acumulado_pct"], 2, "%"),
+          fmt(r["selic_acumulada_periodo_pct"], 2, "%"), fmt(r["juro_real_pct"], 2, "%"),
+          fmt(r["selic_meta_media_pct"], 2, "%"), _veredito(r["juro_real_pct"])] for r in reversed(juro)])
     tabela_dolar = _tabela(
         "gold.dolar_mensal: últimos 12 meses",
         ["Mês", "Cotações", "Média", "Mínimo", "Máximo", "Fechamento", "Variação no mês"],
@@ -257,8 +264,10 @@ Fonte: API SGS do Banco Central do Brasil.</p>
 <h2>A Selic ganhou da inflação em cada ano?</h2>
 <div class="painel">{grafico2}</div>
 <div class="legenda"><span><i style="background:var(--ipca)"></i>IPCA acumulado no ano</span>
-<span><i style="background:var(--selic)"></i>Selic meta média no ano</span></div>
-<p class="nota">Juro real aproximado = (1 + Selic média) ÷ (1 + IPCA acumulado) − 1. * ano parcial: menos de 12 meses de IPCA, compare com cautela.</p>
+<span><i style="background:var(--selic)"></i>Selic acumulada nos mesmos meses</span></div>
+<p class="nota">Juro real (relação de Fisher) = (1 + Selic no período) ÷ (1 + IPCA no período) − 1, com a meta Selic
+capitalizada dia a dia só nos meses com IPCA publicado. A série 432 é a <em>meta</em> do Copom, não a taxa efetiva:
+o resultado é uma aproximação do juro real realizado. * ano parcial (menos de 12 meses de IPCA).</p>
 {tabela_juro}
 
 <h2>Qualidade dos dados (Silver)</h2>

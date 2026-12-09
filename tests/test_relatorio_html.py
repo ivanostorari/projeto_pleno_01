@@ -57,8 +57,12 @@ def dolar(mes, fechamento, variacao=None):
 
 
 def juro(ano, ipca, selic, completo=True, meses=12):
+    """selic = Selic acumulada nos mesmos meses do IPCA (é o que entra no juro real pela relação de Fisher)."""
     real = None if ipca is None or selic is None else Decimal(str(round(((1 + selic / 100) / (1 + ipca / 100) - 1) * 100, 2)))
-    return {"ano": ano, "meses_ipca": meses, "dias_selic": 5, "ipca_acumulado_pct": None if ipca is None else Decimal(str(ipca)),
+    return {"ano": ano, "meses_ipca": meses, "dias_selic": 5, "dias_selic_periodo": 5,
+            "periodo_inicio": date(ano, 1, 1), "periodo_fim": date(ano, meses, 28),
+            "ipca_acumulado_pct": None if ipca is None else Decimal(str(ipca)),
+            "selic_acumulada_periodo_pct": None if selic is None else Decimal(str(selic)), "juro_real_pct": real,
             "selic_meta_media_pct": None if selic is None else Decimal(str(selic)), "selic_meta_fim_pct": selic,
             "juro_real_aprox_pct": real, "ano_completo": completo}
 
@@ -107,6 +111,14 @@ def test_texto_vindo_dos_dados_e_escapado():
 def test_veredito_ganhou_e_perdeu():
     html = gerar_html([], [juro(2024, 4.0, 10.0), juro(2023, 6.0, 4.0)], [], META)
     assert "Selic ganhou da inflação" in html and "Inflação ganhou da Selic" in html
+
+
+def test_veredito_usa_o_juro_real_de_fisher_e_nao_a_media_anual():
+    """Ano parcial: a média anual da meta (aprox.) daria positivo, mas no mesmo período a inflação ganhou."""
+    ano = {**juro(2026, 4.0, 3.0, completo=False, meses=10), "juro_real_aprox_pct": Decimal("9.50")}
+    html = gerar_html([], [ano], [], META)
+    assert 'class="selo ruim"' in html and 'class="selo bom"' not in html
+    assert "01/26 a 10/26" in html and "relação de Fisher" in html
 
 
 def test_sem_dados_nao_quebra():
