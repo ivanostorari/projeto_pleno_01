@@ -114,7 +114,12 @@ def test_gold_juro_real(spark):
     assert r[2025].meses_ipca == 1 and r[2025].ano_completo is False
     assert sum(x.meses_ipca for x in r.values()) == 13              # a Gold bate com a Silver
     assert sum(x.dias_selic for x in r.values()) == 3
-    assert r[2025].dias_selic_periodo == 0                          # a Selic de março está fora do mês com IPCA
+    # Vigência: 10% de 10/01 a 09/06 e 12% de 10/06/2024 até 09/03/2025. Os 9 primeiros dias de 2024 ficam sem
+    # meta (o histórico começa em 10/01), e a conferência do notebook acusa essa falta.
+    assert r[2024].dias_selic_periodo == 357                        # 366 - 9
+    # Jan/2025 tem IPCA e nenhuma linha de Selic, mas a meta de 12% decidida em 2024 continuava valendo.
+    assert r[2025].dias_selic_periodo == 31
+    assert r[2025].selic_acumulada_periodo_pct == Decimal("0.97")   # 1,12^(31/365) - 1
 
 
 def selic_diaria(inicio: str, fim: str, taxa: str) -> list:
@@ -250,3 +255,70 @@ def test_gold_selic_ipca_mensal_acumula_12_meses_so_quando_tem_os_12(spark):
     assert r["2024-01-01"].selic_meta_fim_mes_pct == Decimal("11.750000")   # último dia do mês, não o maior
     assert r["2025-03-01"].ipca_mensal_pct is None and r["2025-03-01"].meses_ipca == 0
     assert sum(x.meses_ipca for x in r.values()) == 13 and sum(x.dias_selic for x in r.values()) == 3
+
+
+def test_gold_selic_ipca_mensal_preenche_a_meta_vigente_em_todo_mes(spark):
+    """Mês sem linha de Selic recebe a última meta decidida antes; o calendário não tem buraco."""
+    ipca = [(433, d("2024-01-01"), Decimal("0.4"), True), (433, d("2024-04-01"), Decimal("0.3"), True)]
+    selic = [(432, d("2024-01-15"), Decimal("11.25"), True), (432, d("2024-03-20"), Decimal("10.75"), True)]
+    silver(spark, ipca + selic)
+    r = spark.sql(SELECT_SELIC_IPCA + " ORDER BY mes").collect()
+    assert [str(x.mes) for x in r] == ["2024-01-01", "2024-02-01", "2024-03-01", "2024-04-01"]  # fev e mar aparecem
+    assert [x.selic_meta_fim_mes_pct for x in r] == [
+        Decimal("11.250000"),   # jan: decidida em 15/01
+        Decimal("11.250000"),   # fev: nenhuma linha no mês, continua a de janeiro
+        Decimal("10.750000"),   # mar: mudou em 20/03
+        Decimal("10.750000"),   # abr: nenhuma linha no mês, continua a de março
+    ]
+    assert [str(x.selic_meta_referencia) for x in r] == ["2024-01-31", "2024-02-29", "2024-03-31", "2024-04-30"]
+    assert [x.dias_selic for x in r] == [1, 0, 1, 0]                # conferência com a Silver não muda
+
+
+def test_gold_selic_ipca_mensal_sem_meta_antes_da_primeira_decisao(spark):
+    """Antes da primeira meta conhecida não se inventa valor: fica nulo (e sem data de referência)."""
+    silver(spark, [(433, d("2024-01-01"), Decimal("0.4"), True), (432, d("2024-02-10"), Decimal("11.25"), True)])
+    r = {str(x.mes): x for x in spark.sql(SELECT_SELIC_IPCA).collect()}
+    assert r["2024-01-01"].selic_meta_fim_mes_pct is None and r["2024-01-01"].selic_meta_referencia is None
+    assert r["2024-02-01"].selic_meta_fim_mes_pct == Decimal("11.250000")
+
+
+def test_gold_selic_ipca_mensal_no_mes_corrente_usa_a_meta_de_hoje(spark):
+    """O mês corrente ainda não acabou: a referência é hoje, não o último dia do mês."""
+    from datetime import UTC, datetime, timedelta
+    hoje = datetime.now(UTC).date()
+    inicio_mes = hoje.replace(day=1)
+    silver(spark, [(432, inicio_mes - timedelta(days=40), Decimal("15.00"), True),
+                   (432, inicio_mes, Decimal("13.75"), True)])
+    r = {x.mes: x for x in spark.sql(SELECT_SELIC_IPCA).collect()}
+    assert r[inicio_mes].selic_meta_fim_mes_pct == Decimal("13.750000")
+    assert r[inicio_mes].selic_meta_referencia == hoje
+
+
+def test_gold_selic_so_com_as_datas_de_mudanca_da_o_mesmo_juro_que_a_serie_diaria(spark):
+    """A Selic acumulada depende dos dias de vigência, não de quantas linhas a API mandou."""
+    ipca = [(433, d(f"2024-{m:02d}-01"), Decimal("0.4"), True) for m in range(1, 13)]
+    diaria = selic_diaria("2024-01-01", "2024-05-14", "11.75") + selic_diaria("2024-05-15", "2024-12-31", "10.50")
+    so_mudancas = [(432, d("2024-01-01"), Decimal("11.75"), True), (432, d("2024-05-15"), Decimal("10.50"), True)]
+
+    silver(spark, ipca + diaria)
+    r_diaria = spark.sql(SELECT_JURO_REAL).collect()[0]
+    silver(spark, ipca + so_mudancas)
+    r_mudancas = spark.sql(SELECT_JURO_REAL).collect()[0]
+
+    assert r_diaria.dias_selic_periodo == r_mudancas.dias_selic_periodo == 366
+    assert r_diaria.selic_acumulada_periodo_pct == r_mudancas.selic_acumulada_periodo_pct == Decimal("10.96")
+    assert r_diaria.juro_real_pct == r_mudancas.juro_real_pct
+    assert (r_diaria.dias_selic, r_mudancas.dias_selic) == (366, 2)  # só a contagem de linhas muda
+
+
+def test_gold_dia_faltando_na_api_fica_coberto_pela_meta_vigente(spark):
+    """Se a API pular um dia, a meta do dia anterior continua valendo: a Selic acumulada não encolhe."""
+    ipca = [(433, d("2024-01-01"), Decimal("0.4"), True)]
+    completa = selic_diaria("2024-01-01", "2024-01-31", "12")
+    com_buraco = [x for x in completa if x[1] != d("2024-01-16")]
+    silver(spark, ipca + completa)
+    r_completa = spark.sql(SELECT_JURO_REAL).collect()[0]
+    silver(spark, ipca + com_buraco)
+    r_buraco = spark.sql(SELECT_JURO_REAL).collect()[0]
+    assert r_buraco.dias_selic == 30 and r_buraco.dias_selic_periodo == 31
+    assert r_buraco.selic_acumulada_periodo_pct == r_completa.selic_acumulada_periodo_pct

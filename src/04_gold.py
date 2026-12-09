@@ -12,8 +12,10 @@
 # MAGIC `juro_real_pct = ((1 + Selic_período / 100) / (1 + IPCA_período / 100) - 1) × 100`
 # MAGIC - **Período:** os meses do ano que têm IPCA publicado (`periodo_inicio` a `periodo_fim`). Ano completo = 12 meses.
 # MAGIC - **IPCA_período:** variações mensais compostas: `Π(1 + ipca_mês/100) - 1`.
-# MAGIC - **Selic_período:** a meta Selic de cada dia (taxa ao ano) capitalizada dia a dia nesse mesmo período:
-# MAGIC   `Π(1 + meta_dia/100)^(1/dias_do_ano) - 1`. Exemplo: meta de 12% o ano todo e IPCA de 5% → juro real de 6,67%.
+# MAGIC - **Selic_período:** cada meta Selic (taxa ao ano) pesa pelos **dias em que ficou vigente** dentro desse período:
+# MAGIC   `Π(1 + meta/100)^(dias_vigentes/dias_do_ano) - 1`. A vigência vai do dia em que a meta aparece até a véspera
+# MAGIC   da próxima (a última vale até hoje). O resultado é o mesmo se a API mandar uma linha por dia ou só as datas
+# MAGIC   de mudança. Exemplo: meta de 12% o ano todo e IPCA de 5% → juro real de 6,67%.
 # MAGIC - **Limitação:** a série 432 é a **meta** definida pelo Copom, não a taxa efetivamente praticada (Selic over),
 # MAGIC   que costuma ficar alguns centésimos abaixo; o resultado é uma aproximação do juro real realizado.
 # MAGIC - `juro_real_aprox_pct` (média anual da meta × IPCA acumulado) fica só como referência: em ano parcial compara
@@ -76,19 +78,28 @@ WITH ipca AS (
          (exp(sum(ln(1 + valor / 100))) - 1) * 100 AS ipca_acumulado_pct
   FROM {S} WHERE serie_codigo = 433 AND dq_valor_plausivel GROUP BY year(data_ref)
 ), meses_com_ipca AS (
-  SELECT DISTINCT date_trunc('MONTH', data_ref) AS mes
+  SELECT DISTINCT CAST(date_trunc('MONTH', data_ref) AS DATE) AS mes
   FROM {S} WHERE serie_codigo = 433 AND dq_valor_plausivel
 ), selic AS (
   SELECT year(data_ref) AS ano, count(*) AS dias_selic,
          avg(valor) AS selic_meta_media_pct, max_by(valor, data_ref) AS selic_meta_fim_pct
   FROM {S} WHERE serie_codigo = 432 AND dq_valor_plausivel GROUP BY year(data_ref)
+), vigencias AS (
+  -- Cada meta vale do dia em que aparece até a véspera da próxima; a última vale até hoje.
+  SELECT valor, data_ref AS vigente_de,
+         coalesce(date_sub(lead(data_ref) OVER (ORDER BY data_ref), 1), greatest(data_ref, current_date()))
+           AS vigente_ate
+  FROM {S} WHERE serie_codigo = 432 AND dq_valor_plausivel
+), vigencia_por_mes AS (
+  -- Pedaço de cada vigência que cai em cada mês com IPCA: dias em que aquela meta realmente valeu.
+  SELECT m.mes, v.valor,
+         datediff(least(v.vigente_ate, last_day(m.mes)), greatest(v.vigente_de, m.mes)) + 1 AS dias
+  FROM meses_com_ipca m JOIN vigencias v ON v.vigente_de <= last_day(m.mes) AND v.vigente_ate >= m.mes
 ), selic_periodo AS (
-  SELECT year(sv.data_ref) AS ano, count(*) AS dias_selic_periodo,
-         (exp(sum(ln(1 + sv.valor / 100) / dayofyear(make_date(year(sv.data_ref), 12, 31)))) - 1) * 100
+  SELECT year(mes) AS ano, sum(dias) AS dias_selic_periodo,
+         (exp(sum(dias * ln(1 + valor / 100) / dayofyear(make_date(year(mes), 12, 31)))) - 1) * 100
            AS selic_acumulada_periodo_pct
-  FROM {S} sv JOIN meses_com_ipca m ON date_trunc('MONTH', sv.data_ref) = m.mes
-  WHERE sv.serie_codigo = 432 AND sv.dq_valor_plausivel
-  GROUP BY year(sv.data_ref)
+  FROM vigencia_por_mes GROUP BY year(mes)
 )
 SELECT coalesce(i.ano, s.ano) AS ano,
        coalesce(i.meses_ipca, 0) AS meses_ipca,
@@ -112,32 +123,50 @@ LEFT JOIN selic_periodo p ON p.ano = coalesce(i.ano, s.ano)
 # COMMAND ----------
 
 # MAGIC %md ### Tabela 3: como a Selic e a inflação evoluíram mês a mês?
-# MAGIC IPCA do mês, IPCA acumulado em 12 meses (só quando há os 12 meses) e a meta Selic no último dia do mês.
+# MAGIC Uma linha por mês do calendário (sem buraco): IPCA do mês, IPCA acumulado em 12 meses (só quando há os 12
+# MAGIC meses) e a **meta Selic vigente** no último dia do mês. Mês sem linha de Selic recebe a última meta decidida
+# MAGIC antes; no mês corrente vale a meta de hoje. A data usada fica em `selic_meta_referencia`.
 
 # COMMAND ----------
 
 spark.sql(f"""
 CREATE OR REPLACE TABLE `{catalogo}`.gold.selic_ipca_mensal
-COMMENT 'Pergunta: como a Selic e a inflação evoluíram mês a mês? Uma linha por mês: IPCA do mês, IPCA acumulado em 12 meses (nulo sem 12 meses de dado) e meta Selic no último dia do mês, a partir da Silver (séries 432 e 433).'
+COMMENT 'Pergunta: como a Selic e a inflação evoluíram mês a mês? Uma linha por mês do calendário: IPCA do mês, IPCA acumulado em 12 meses (nulo sem 12 meses de dado) e a meta Selic vigente no fim do mês (ou na data de hoje, no mês corrente; data em selic_meta_referencia), a partir da Silver (séries 432 e 433).'
 AS
 WITH ipca AS (
-  SELECT date_trunc('MONTH', data_ref) AS mes, valor AS ipca_mensal_pct
+  SELECT CAST(date_trunc('MONTH', data_ref) AS DATE) AS mes, valor AS ipca_mensal_pct
   FROM {S} WHERE serie_codigo = 433 AND dq_valor_plausivel
 ), selic AS (
-  SELECT date_trunc('MONTH', data_ref) AS mes, count(*) AS dias_selic,
-         max_by(valor, data_ref) AS selic_meta_fim_mes_pct
+  SELECT CAST(date_trunc('MONTH', data_ref) AS DATE) AS mes, count(*) AS dias_selic
   FROM {S} WHERE serie_codigo = 432 AND dq_valor_plausivel
   GROUP BY date_trunc('MONTH', data_ref)
+), vigencias AS (
+  -- Cada meta vale do dia em que aparece até a véspera da próxima; a última vale até hoje.
+  SELECT valor, data_ref AS vigente_de,
+         coalesce(date_sub(lead(data_ref) OVER (ORDER BY data_ref), 1), greatest(data_ref, current_date()))
+           AS vigente_ate
+  FROM {S} WHERE serie_codigo = 432 AND dq_valor_plausivel
+), meses AS (
+  -- Calendário sem buraco: todo mês entre o primeiro e o último dado de qualquer das duas séries.
+  SELECT explode(sequence(min(mes), max(mes), INTERVAL 1 MONTH)) AS mes
+  FROM (SELECT mes FROM ipca UNION ALL SELECT mes FROM selic)
 ), juntos AS (
-  SELECT coalesce(i.mes, s.mes) AS mes, i.ipca_mensal_pct, s.selic_meta_fim_mes_pct,
+  SELECT m.mes, i.ipca_mensal_pct,
+         v.valor AS selic_meta_fim_mes_pct,
+         CASE WHEN v.valor IS NOT NULL THEN least(last_day(m.mes), current_date()) END AS selic_meta_referencia,
          CASE WHEN i.mes IS NULL THEN 0 ELSE 1 END AS meses_ipca, coalesce(s.dias_selic, 0) AS dias_selic
-  FROM ipca i FULL OUTER JOIN selic s ON i.mes = s.mes
+  FROM meses m
+  LEFT JOIN ipca i ON i.mes = m.mes
+  LEFT JOIN selic s ON s.mes = m.mes
+  -- Meta vigente no fim do mês (no mês corrente, hoje): a última decisão do Copom até essa data.
+  LEFT JOIN vigencias v
+    ON least(last_day(m.mes), current_date()) BETWEEN v.vigente_de AND v.vigente_ate
 )
-SELECT CAST(mes AS DATE) AS mes, ipca_mensal_pct,
+SELECT mes, ipca_mensal_pct,
        CASE WHEN count(ipca_mensal_pct) OVER doze_meses = 12
             THEN CAST((exp(sum(ln(1 + ipca_mensal_pct / 100)) OVER doze_meses) - 1) * 100 AS DECIMAL(10,2))
        END AS ipca_12m_pct,
-       selic_meta_fim_mes_pct, meses_ipca, dias_selic
+       selic_meta_fim_mes_pct, selic_meta_referencia, meses_ipca, dias_selic
 FROM juntos
 WINDOW doze_meses AS (ORDER BY mes RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW)
 """)
@@ -163,14 +192,20 @@ conferencias = {
     "selic_ipca_mensal.dias_selic = silver (série 432)": (
         somar_gold(f"SELECT sum(dias_selic) FROM `{catalogo}`.gold.selic_ipca_mensal"), contar_silver(432)),
 }
-# A Selic do período tem que cobrir TODOS os dias dos meses com IPCA (a meta vem um valor por dia corrido);
-# se faltar dia, a Selic acumulada sairia menor que a real e o juro real ficaria errado.
+# A vigência das metas tem que cobrir TODOS os dias dos meses com IPCA. Só não cobre se o histórico da Selic
+# começar depois do primeiro mês com IPCA; aí a Selic acumulada sairia menor que a real e o juro real ficaria errado.
 dias_do_periodo = spark.sql(f"""
     SELECT sum(day(last_day(mes))) FROM (
       SELECT DISTINCT date_trunc('MONTH', data_ref) AS mes FROM {S} WHERE serie_codigo = 433 AND dq_valor_plausivel)
 """).collect()[0][0] or 0
 conferencias["juro_real_anual.dias_selic_periodo = dias corridos dos meses com IPCA"] = (
     somar_gold(f"SELECT sum(dias_selic_periodo) FROM `{catalogo}`.gold.juro_real_anual"), int(dias_do_periodo))
+# Depois da primeira meta Selic, todo mês tem que ter a meta vigente preenchida.
+conferencias["selic_ipca_mensal: meses sem meta vigente depois da 1ª meta = 0"] = (
+    somar_gold(f"""SELECT count(*) FROM `{catalogo}`.gold.selic_ipca_mensal
+                   WHERE selic_meta_fim_mes_pct IS NULL
+                     AND mes >= (SELECT date_trunc('MONTH', min(data_ref)) FROM {S}
+                                 WHERE serie_codigo = 432 AND dq_valor_plausivel)"""), 0)
 
 erros = []
 for nome, (gold, silver) in conferencias.items():
