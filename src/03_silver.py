@@ -6,8 +6,9 @@
 # MAGIC **hash do valor** (`hash_valor`). O `MERGE` só atualiza quando o valor mudou, então rodar de novo mexe em 0 linhas.
 # MAGIC
 # MAGIC **Escopo:** entram as séries listadas em `series`, no período extraído para a landing.
-# MAGIC Linhas sem data válida, sem valor numérico ou com data no futuro **saem** da Silver; valor fora do intervalo
-# MAGIC plausível **fica, com marca**; chave repetida depois da deduplicação **derruba o Job**.
+# MAGIC Linhas sem data válida, sem valor numérico ou com data no futuro **saem** da Silver e vão para
+# MAGIC `silver.sgs_rejeitados` com o valor original, a regra violada e o motivo (nada é descartado em silêncio);
+# MAGIC valor fora do intervalo plausível **fica, com marca**; chave repetida depois da deduplicação **derruba o Job**.
 
 # COMMAND ----------
 
@@ -23,6 +24,13 @@ from pyspark.sql import Window
 from pyspark.sql import functions as F
 from sgs_sql import EXPR_DATA, EXPR_VALOR
 from sgs_utils import interpretar_series
+from silver_regras import (
+    COMENTARIO_REJEITADOS,
+    DDL_REJEITADOS,
+    EXPR_MOTIVO,
+    EXPR_REGRA_VIOLADA,
+    MERGE_REJEITADOS,
+)
 
 catalogo = dbutils.widgets.get("catalogo")
 series = interpretar_series(dbutils.widgets.get("series"))
@@ -30,6 +38,7 @@ run_id = str(uuid.uuid4())
 
 SILVER = f"`{catalogo}`.silver.sgs_valores"
 DQ = f"`{catalogo}`.silver.dq_resultados"
+REJEITADOS = f"`{catalogo}`.silver.sgs_rejeitados"
 
 # Intervalos plausíveis por série. OLHE O DADO ANTES DE FIXAR (célula de perfil abaixo):
 # são limites largos, para pegar só o que é impossível (ex.: dólar a R$ 0 ou Selic de 900% a.a.).
@@ -73,6 +82,7 @@ CREATE TABLE IF NOT EXISTS {DQ} (
   decisao           STRING    COMMENT 'O que o notebook faz com elas'
 ) USING DELTA COMMENT 'Resultado de cada regra de data quality da Silver, por execução'
 """)
+spark.sql(DDL_REJEITADOS.format(tabela=REJEITADOS, comentario=COMENTARIO_REJEITADOS))
 
 # COMMAND ----------
 
@@ -87,6 +97,9 @@ def tipada(codigo: int, nome: str):
         F.lit(nome).alias("serie_nome"),
         F.expr(EXPR_DATA).alias("data_ref"),
         F.expr(EXPR_VALOR).alias("valor"),
+        F.col("data").alias("data_original"),
+        F.col("valor").alias("valor_original"),
+        F.col("_arquivo_origem"),
         F.col("_extracao_ts"),
     )
 
@@ -152,10 +165,14 @@ r4 = medir(bruto, "R4 valor no intervalo plausível", fora_do_intervalo, "ficam 
 
 # COMMAND ----------
 
-validas = bruto.filter(
-    F.col("data_ref").isNotNull() & F.col("valor").isNotNull() & (F.col("data_ref") <= F.current_date())
+# Cada linha recebe a primeira regra que viola (ordem em silver_regras.REGRAS_DE_REJEICAO) ou NULL se passa.
+classificado = bruto.withColumn("regra_violada", F.expr(EXPR_REGRA_VIOLADA)).withColumn(
+    "motivo_rejeicao", F.expr(EXPR_MOTIVO)
 )
+rejeitadas = classificado.filter(F.col("regra_violada").isNotNull())
+validas = classificado.filter(F.col("regra_violada").isNull()).drop("regra_violada", "motivo_rejeicao")
 n_validas = validas.count()
+n_rejeitadas = rejeitadas.count()
 
 # A mesma série pode ter sido extraída mais de uma vez (a landing guarda todas as extrações):
 # fica a linha da extração mais recente de cada (série, data). A hora da extração vem do nome do arquivo
@@ -175,7 +192,7 @@ staging = dedup.select(
 )
 
 print(f"Escopo: {n_bronze} linhas na bronze")
-print(f"  - {n_bronze - n_validas} saem (data inválida, valor não numérico ou data no futuro)")
+print(f"  - {n_rejeitadas} saem por regra de qualidade (gravadas em {REJEITADOS})")
 print(f"  - {n_validas - n_dedup} saem por repetição (mesma série e data em extrações diferentes)")
 print(f"  = {n_dedup} linhas candidatas à Silver")
 
@@ -189,6 +206,41 @@ if duplicadas:
     raise ValueError(f"R5: {duplicadas} chave(s) (serie_codigo, data_ref) repetida(s) na Silver")
 if n_dedup == 0:
     raise ValueError("Nenhuma linha válida para a Silver")
+
+# COMMAND ----------
+
+# MAGIC %md ## Rejeitados: valor original, regra e motivo (MERGE: reexecutar não duplica)
+
+# COMMAND ----------
+
+if n_bronze != n_validas + n_rejeitadas:
+    raise ValueError(f"Bronze {n_bronze} != válidas {n_validas} + rejeitadas {n_rejeitadas}")
+fonte_rejeitados = rejeitadas.select(
+    "serie_codigo",
+    F.col("data_original").alias("data_ref"),
+    "valor_original",
+    "regra_violada",
+    "motivo_rejeicao",
+    F.col("_arquivo_origem").alias("arquivo_origem"),
+    F.lit(run_id).alias("run_id"),
+    F.current_timestamp().alias("data_processamento"),
+).dropDuplicates(["serie_codigo", "arquivo_origem", "data_ref", "valor_original", "regra_violada"])
+fonte_rejeitados.createOrReplaceTempView("sgs_rejeitados_fonte")
+res_rej = spark.sql(MERGE_REJEITADOS.format(tabela=REJEITADOS, fonte="sgs_rejeitados_fonte")).collect()[0]
+
+# Conferência: toda rejeição desta execução está na tabela (comparação que trata NULL = NULL).
+f, a = fonte_rejeitados.alias("f"), spark.table(REJEITADOS).alias("a")
+nao_gravadas = f.join(a, [
+    F.col("f.serie_codigo") == F.col("a.serie_codigo"),
+    F.col("f.arquivo_origem") == F.col("a.arquivo_origem"),
+    F.col("f.data_ref").eqNullSafe(F.col("a.data_ref")),
+    F.col("f.valor_original").eqNullSafe(F.col("a.valor_original")),
+    F.col("f.regra_violada") == F.col("a.regra_violada"),
+], "left_anti").count()
+if nao_gravadas:
+    raise ValueError(f"{nao_gravadas} rejeição(ões) desta execução não estão em {REJEITADOS}")
+print(f"Rejeitados: {n_rejeitadas} linha(s) nesta execução · {res_rej['num_inserted_rows']} nova(s) em {REJEITADOS}")
+display(rejeitadas.groupBy("serie_codigo", "regra_violada", "motivo_rejeicao").count().orderBy("serie_codigo"))
 
 # COMMAND ----------
 
@@ -215,7 +267,7 @@ print("Na segunda execução com os mesmos dados, os três números têm que ser
 
 # Conferência da Silver contra a Bronze: toda linha da bronze está contada (saiu por regra, saiu por repetição ou está na Silver).
 na_silver = staging.join(spark.table(SILVER), ["serie_codigo", "data_ref"], "left_semi").count()
-saiu_por_regra = n_bronze - n_validas
+saiu_por_regra = n_rejeitadas
 saiu_por_repeticao = n_validas - n_dedup
 print("Silver contra a Bronze:")
 print(f"  bronze {n_bronze} = {saiu_por_regra} saíram por regra + {saiu_por_repeticao} por repetição + {na_silver} na Silver")

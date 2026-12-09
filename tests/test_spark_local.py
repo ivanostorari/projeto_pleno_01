@@ -150,3 +150,36 @@ def test_gold_ano_parcial_compara_selic_e_ipca_nos_mesmos_meses(spark):
     assert r.selic_acumulada_periodo_pct == Decimal("1.55")         # 1,10^(59/365) - 1
     assert r.juro_real_pct == Decimal("0.54")                       # (1,0155 / 1,010025 - 1) * 100
     assert r.juro_real_aprox_pct == Decimal("8.91")                 # a média anual exagera em ano parcial
+
+
+def classificar(spark, linhas):
+    """Aplica as mesmas expressões do notebook da Silver (tipagem + regra violada + motivo)."""
+    from silver_regras import EXPR_MOTIVO, EXPR_REGRA_VIOLADA
+    return (
+        spark.createDataFrame(linhas, "serie_codigo int, data string, valor string, _arquivo_origem string")
+        .selectExpr("serie_codigo", "data AS data_original", "valor AS valor_original", "_arquivo_origem",
+                    f"{EXPR_DATA} AS data_ref", f"{EXPR_VALOR} AS valor")
+        .selectExpr("*", f"{EXPR_REGRA_VIOLADA} AS regra_violada")
+        .selectExpr("*", f"{EXPR_MOTIVO} AS motivo_rejeicao")
+    )
+
+
+ARQ = "/Volumes/c/bronze/landing/sgs/serie=433/extracao=20260101T000000Z.jsonl"
+
+
+def test_rejeicao_guarda_valor_original_regra_e_motivo(spark):
+    df = classificar(spark, [
+        (433, "01/01/2024", "0.42", ARQ),      # válida
+        (433, "31/02/2024", "0.42", ARQ),      # data inexistente -> R1
+        (433, "01/02/2024", "abc", ARQ),       # valor não numérico -> R2
+        (433, "01/01/2999", "0.42", ARQ),      # data no futuro -> R3
+        (433, None, "xyz", ARQ),               # viola R1 e R2: fica só a primeira (R1)
+    ])
+    r = {(x.data_original, x.valor_original): x for x in df.collect()}
+    assert r[("01/01/2024", "0.42")].regra_violada is None
+    assert r[("31/02/2024", "0.42")].regra_violada == "R1"
+    assert r[("01/02/2024", "abc")].regra_violada == "R2"
+    assert r[("01/02/2024", "abc")].motivo_rejeicao == "valor ausente ou não numérico"
+    assert r[("01/01/2999", "0.42")].regra_violada == "R3"
+    assert r[(None, "xyz")].regra_violada == "R1"
+    assert all(x.motivo_rejeicao for x in df.collect() if x.regra_violada)
