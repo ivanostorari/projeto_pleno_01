@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lakehouse SGS · página do projeto</title>
+<style>
+:root{--fundo:#f7f7f5;--cartao:#fff;--texto:#1d1f23;--suave:#5b6068;--borda:#dcdcd6;--azul:#1f5fbf;--bom:#116b3a;--bom-f:#e3f4ea}
+@media (prefers-color-scheme:dark){:root{--fundo:#14161a;--cartao:#1d2026;--texto:#eceef1;--suave:#a5abb4;--borda:#343944;--azul:#6ea8ff;--bom:#6fdc9b;--bom-f:#14301f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fundo);color:var(--texto);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:940px;margin:0 auto;padding:28px 18px 56px}
+h1{font-size:1.8rem;margin:0 0 6px}h2{font-size:1.25rem;margin:38px 0 10px}
+.sub{color:var(--suave);margin:0 0 18px}
+.painel{background:var(--cartao);border:1px solid var(--borda);border-radius:12px;padding:14px 16px}
+.rolagem{overflow-x:auto;background:var(--cartao);border:1px solid var(--borda);border-radius:12px}
+table{border-collapse:collapse;width:100%;font-size:.93rem}
+th,td{padding:9px 12px;border-top:1px solid var(--borda);text-align:left;vertical-align:top}
+thead th{border-top:0;color:var(--suave);font-weight:600}
+code{background:var(--fundo);border:1px solid var(--borda);border-radius:5px;padding:1px 5px;font-size:.88em}
+pre{background:var(--cartao);border:1px solid var(--borda);border-radius:12px;padding:14px 16px;overflow-x:auto;margin:10px 0}
+pre code{background:none;border:0;padding:0}
+.ok{color:var(--bom);font-weight:700}
+.fluxo{width:100%;height:auto;min-width:640px;display:block}
+.caixa{fill:var(--cartao);stroke:var(--borda);stroke-width:1.5}.seta{stroke:var(--suave);stroke-width:2;fill:none}
+.t1{fill:var(--texto);font-size:14px;font-weight:700}.t2{fill:var(--suave);font-size:11.5px}
+a{color:var(--azul)}
+</style>
+</head>
+<body>
+<main>
+<h1>Lakehouse de séries do Banco Central</h1>
+<p class="sub">Projeto final de Databricks: da API SGS até a Gold, com Unity Catalog, conferências, reexecução segura e Job em YAML (Asset Bundle).</p>
+
+<h2>A pergunta de negócio</h2>
+<div class="painel"><strong>O dólar e os juros estão acompanhando a inflação?</strong>
+Como o dólar variou mês a mês e, em cada ano, a Selic ganhou ou perdeu da inflação (juro real).</div>
+
+<h2>Como os dados fluem</h2>
+<div class="painel" style="overflow-x:auto">
+<svg class="fluxo" viewBox="0 0 900 150" role="img" aria-label="Fluxo: API SGS, landing, bronze, silver, gold, relatório HTML">
+<defs><marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor" style="color:var(--suave)"/></marker></defs>
+<g>
+<rect class="caixa" x="6" y="30" width="122" height="84" rx="10"/><text class="t1" x="67" y="64" text-anchor="middle">API SGS</text><text class="t2" x="67" y="84" text-anchor="middle">Banco Central</text>
+<rect class="caixa" x="160" y="30" width="122" height="84" rx="10"/><text class="t1" x="221" y="64" text-anchor="middle">landing</text><text class="t2" x="221" y="84" text-anchor="middle">volume · JSON</text>
+<rect class="caixa" x="314" y="30" width="122" height="84" rx="10"/><text class="t1" x="375" y="64" text-anchor="middle">bronze</text><text class="t2" x="375" y="84" text-anchor="middle">dado cru</text>
+<rect class="caixa" x="468" y="30" width="122" height="84" rx="10"/><text class="t1" x="529" y="64" text-anchor="middle">silver</text><text class="t2" x="529" y="84" text-anchor="middle">contrato + qualidade</text>
+<rect class="caixa" x="622" y="30" width="122" height="84" rx="10"/><text class="t1" x="683" y="64" text-anchor="middle">gold</text><text class="t2" x="683" y="84" text-anchor="middle">2 tabelas</text>
+<rect class="caixa" x="776" y="30" width="118" height="84" rx="10"/><text class="t1" x="835" y="64" text-anchor="middle">HTML</text><text class="t2" x="835" y="84" text-anchor="middle">relatório</text>
+</g>
+<g class="seta" marker-end="url(#p)"><path d="M130 72H156" marker-end="url(#p)"/><path d="M284 72H310" marker-end="url(#p)"/><path d="M438 72H464" marker-end="url(#p)"/><path d="M592 72H618" marker-end="url(#p)"/><path d="M746 72H772" marker-end="url(#p)"/></g>
+</svg></div>
+
+<h2>O que o professor pediu e onde está</h2>
+<div class="rolagem"><table>
+<thead><tr><th>Requisito</th><th>Onde</th><th></th></tr></thead>
+<tbody>
+<tr><td>Catálogo com schemas bronze, silver, gold e volume <code>landing</code></td><td><code>src/00_setup.py</code></td><td class="ok">✓</td></tr>
+<tr><td>Extração para a landing, em pasta, conferida contra a API</td><td><code>src/01_extracao_landing.py</code>, <code>src/sgs_utils.py</code></td><td class="ok">✓</td></tr>
+<tr><td>Bronze parametrizada e conferida contra o arquivo</td><td><code>src/02_bronze.py</code></td><td class="ok">✓</td></tr>
+<tr><td>Silver: schema explícito, colunas comentadas, grão, tipos, decisão com contagem</td><td><code>src/03_silver.py</code></td><td class="ok">✓</td></tr>
+<tr><td>Data quality com 3 regras ou mais (são 5), mostrando as linhas que violam</td><td><code>src/03_silver.py</code></td><td class="ok">✓</td></tr>
+<tr><td>Gold com 2 tabelas, <code>CREATE TABLE</code> e <code>COMMENT</code> em SQL</td><td><code>src/04_gold.py</code></td><td class="ok">✓</td></tr>
+<tr><td>Job no bundle, parametrizado</td><td><code>databricks.yml</code>, <code>resources/sgs_job.yml</code></td><td class="ok">✓</td></tr>
+<tr><td>README com o que é e como rodar</td><td><code>README.md</code></td><td class="ok">✓</td></tr>
+<tr><td>Nenhuma chave no repositório (a API não usa chave)</td><td><code>.gitignore</code>, <code>tests/test_projeto.py</code></td><td class="ok">✓</td></tr>
+<tr><td>Extra: relatório em HTML gerado da Gold</td><td><code>src/05_relatorio_html.py</code>, <code>src/relatorio_html.py</code></td><td class="ok">✓</td></tr>
+</tbody></table></div>
+
+<h2>Como rodar</h2>
+<pre><code>databricks auth login --profile dev
+databricks bundle validate -p dev
+databricks bundle deploy   -p dev
+databricks bundle run sgs_lakehouse -p dev</code></pre>
+<p>Detalhes, parâmetros e solução de problemas no <code>README.md</code>.</p>
+
+<h2>Veja o resultado</h2>
+<p><a href="exemplo_relatorio.html">Exemplo do relatório</a> (com dados fictícios, só para mostrar o layout).
+O relatório real é gravado pelo Job em <code>gold.relatorios</code>, dentro do Databricks.</p>
+</main>
+</body>
+</html>

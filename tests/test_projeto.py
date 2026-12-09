@@ -1,0 +1,112 @@
+"""Confere o que o professor exige e que só dá para checar lendo os arquivos do projeto."""
+import re
+from pathlib import Path
+
+import yaml
+
+RAIZ = Path(__file__).resolve().parent.parent
+JOB = yaml.safe_load((RAIZ / "resources" / "sgs_job.yml").read_text(encoding="utf-8"))["resources"]["jobs"][
+    "sgs_lakehouse"
+]
+TAREFAS = {t["task_key"]: t for t in JOB["tasks"]}
+
+
+def test_bundle_valido_e_sem_host_nem_segredo():
+    bundle = yaml.safe_load((RAIZ / "databricks.yml").read_text(encoding="utf-8"))
+    assert bundle["bundle"]["name"] == "lakehouse_sgs"
+    assert "host" not in bundle["targets"]["dev"].get("workspace", {})
+
+
+def test_todo_notebook_do_job_existe():
+    for tarefa in TAREFAS.values():
+        assert (RAIZ / "resources" / tarefa["notebook_task"]["notebook_path"]).resolve().exists()
+
+
+def test_dependencias_apontam_para_tarefas_existentes_e_sem_ciclo():
+    visitadas = {}
+
+    def ok(chave, pilha=()):
+        assert chave not in pilha, f"ciclo em {chave}"
+        if chave in visitadas:
+            return
+        for dep in TAREFAS[chave].get("depends_on", []):
+            assert dep["task_key"] in TAREFAS
+            ok(dep["task_key"], pilha + (chave,))
+        visitadas[chave] = True
+
+    for chave in TAREFAS:
+        ok(chave)
+
+
+def test_parametros_do_job_batem_com_widgets_dos_notebooks():
+    for chave, tarefa in TAREFAS.items():
+        caminho = (RAIZ / "resources" / tarefa["notebook_task"]["notebook_path"]).resolve()
+        widgets = set(re.findall(r'dbutils\.widgets\.text\("(\w+)"', caminho.read_text(encoding="utf-8")))
+        enviados = set(tarefa["notebook_task"].get("base_parameters", {}))
+        assert enviados == widgets, f"{chave}: enviados {sorted(enviados)} x widgets {sorted(widgets)}"
+
+
+def test_uma_extracao_e_uma_bronze_por_serie_com_mesmo_codigo():
+    for nome in ("dolar_venda", "selic_meta", "ipca_mensal"):
+        ext = TAREFAS[f"extracao_{nome}"]["notebook_task"]["base_parameters"]
+        bro = TAREFAS[f"bronze_{nome}"]["notebook_task"]["base_parameters"]
+        assert ext["serie_codigo"] == bro["serie_codigo"] and ext["serie_nome"] == bro["serie_nome"] == nome
+
+
+def test_silver_depende_das_tres_bronzes_e_gold_da_silver():
+    deps = {d["task_key"] for d in TAREFAS["silver"]["depends_on"]}
+    assert deps == {"bronze_dolar_venda", "bronze_selic_meta", "bronze_ipca_mensal"}
+    assert [d["task_key"] for d in TAREFAS["gold"]["depends_on"]] == ["silver"]
+    assert [d["task_key"] for d in TAREFAS["relatorio_html"]["depends_on"]] == ["gold"]
+
+
+def test_series_do_job_e_da_silver_sao_as_mesmas():
+    """O texto padrão de `series` tem que listar exatamente as séries que o Job extrai."""
+    bundle = yaml.safe_load((RAIZ / "databricks.yml").read_text(encoding="utf-8"))
+    padrao = {p.split(":")[0] for p in bundle["variables"]["series"]["default"].split(",")}
+    no_job = {
+        t["notebook_task"]["base_parameters"]["serie_codigo"] for k, t in TAREFAS.items() if k.startswith("extracao_")
+    }
+    assert padrao == no_job
+
+
+def test_silver_tem_contrato_comentarios_e_tres_regras_de_dq():
+    silver = (RAIZ / "src" / "03_silver.py").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS {SILVER}" in silver and "COMMENT" in silver
+    assert "MERGE INTO" in silver
+    for regra in ("R1 chave sem nulo", "R4 valor no intervalo plausível", "R5 chave sem repetição"):
+        assert regra in silver
+
+
+def test_gold_tem_duas_tabelas_com_create_e_comment_em_sql():
+    gold = (RAIZ / "src" / "04_gold.py").read_text(encoding="utf-8")
+    assert gold.count("CREATE OR REPLACE TABLE") == 2
+    assert "gold.dolar_mensal" in gold and "gold.juro_real_anual" in gold
+    assert gold.count("COMMENT '") == 2
+
+
+SEGREDO = re.compile(r"(api[_-]?key|token|secret|senha|password)\s*[:=]\s*['\"]?[A-Za-z0-9_\-]{12,}", re.I)
+
+
+def test_nenhum_arquivo_do_projeto_tem_cara_de_segredo():
+    for arquivo in RAIZ.rglob("*"):
+        texto = arquivo.suffix in {".py", ".yml", ".md", ".toml", ".txt"}
+        if arquivo.is_file() and texto and ".git/" not in str(arquivo):
+            assert not SEGREDO.search(arquivo.read_text(encoding="utf-8")), arquivo
+
+
+def test_modelo_de_validacao_existe_e_readme_aponta_para_ele():
+    validacao = (RAIZ / "docs" / "VALIDACAO.md").read_text(encoding="utf-8")
+    readme = (RAIZ / "README.md").read_text(encoding="utf-8")
+    for secao in ("## 1.", "## 2.", "## 3.", "## 4.", "## 5."):
+        assert secao in validacao
+    assert "docs/VALIDACAO.md" in readme and "## Mapa de evidências" in readme and "## Limitações conhecidas" in readme
+    assert (RAIZ / "LICENSE").exists() and (RAIZ / ".gitattributes").exists()
+
+
+def test_silver_desempata_extracoes_pela_hora_do_arquivo_e_mostra_describe_history():
+    silver = (RAIZ / "src" / "03_silver.py").read_text(encoding="utf-8")
+    bronze = (RAIZ / "src" / "02_bronze.py").read_text(encoding="utf-8")
+    assert 'orderBy(F.col("_extracao_ts").desc())' in silver and "_ingestao_ts" not in silver
+    assert "EXPR_EXTRACAO_TS" in bronze
+    assert "DESCRIBE HISTORY" in silver

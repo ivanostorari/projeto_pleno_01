@@ -1,0 +1,5 @@
+pytest>=8
+requests>=2.31
+pyyaml>=6
+pyspark>=4.0,<5
+ruff>=0.5

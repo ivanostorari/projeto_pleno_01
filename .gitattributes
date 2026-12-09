@@ -1,0 +1,3 @@
+# Páginas HTML de apresentação não contam como linguagem do projeto.
+docs/*.html linguist-documentation
+* text=auto eol=lf

@@ -1,0 +1,115 @@
+"""Roda no Spark local (sem Delta) as expressões e os SELECTs das camadas Silver e Gold, com dados inventados.
+O que depende de Delta (MERGE, CREATE OR REPLACE TABLE) só se confere no Databricks."""
+import re
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+pyspark = pytest.importorskip("pyspark")
+from pyspark.sql import SparkSession  # noqa: E402
+
+from sgs_sql import EXPR_DATA, EXPR_EXTRACAO_TS, EXPR_VALOR  # noqa: E402
+
+GOLD = (Path(__file__).resolve().parent.parent / "src" / "04_gold.py").read_text(encoding="utf-8")
+
+
+def select_da_gold(tabela: str) -> str:
+    """Pega o SELECT que está escrito no próprio notebook da Gold (um só lugar, o que o professor lê)."""
+    padrao = rf"CREATE OR REPLACE TABLE `\{{catalogo\}}`\.gold\.{tabela}\s+COMMENT '[^']*'\s+AS\s+(.*?)\"\"\"\)"
+    m = re.search(padrao, GOLD, re.S)
+    assert m, f"CREATE TABLE da {tabela} não encontrado em 04_gold.py"
+    return m.group(1).replace("{S}", "silver")
+
+
+SELECT_DOLAR_MENSAL = select_da_gold("dolar_mensal")
+SELECT_JURO_REAL = select_da_gold("juro_real_anual")
+
+
+@pytest.fixture(scope="module")
+def spark():
+    s = (
+        SparkSession.builder.master("local[1]")
+        .config("spark.ui.enabled", "false")
+        .config("spark.sql.shuffle.partitions", "1")
+        .config("spark.sql.session.timeZone", "UTC")
+        .getOrCreate()
+    )
+    yield s
+    s.stop()
+
+
+def test_expressoes_de_tipagem_convertem_ou_dao_null(spark):
+    df = spark.createDataFrame(
+        [("31/12/2024", "5.5"), ("32/13/2024", "5.5"), ("01/01/2024", "abc"), (None, None), ("01/01/2024", "")],
+        "data string, valor string",
+    ).selectExpr(f"{EXPR_DATA} AS d", f"{EXPR_VALOR} AS v")
+    linhas = [(str(r.d), r.v) for r in df.collect()]
+    assert linhas == [("2024-12-31", Decimal("5.500000")), ("None", Decimal("5.500000")),
+                      ("2024-01-01", None), ("None", None), ("2024-01-01", None)]
+
+
+def test_hora_da_extracao_sai_do_nome_do_arquivo_e_desempata_extracoes(spark):
+    """Duas extrações da mesma (série, data), gravadas na MESMA escrita da bronze (mesmo _ingestao_ts):
+    tem que ficar o valor da extração mais recente, sempre."""
+    from pyspark.sql import Window
+    from pyspark.sql import functions as F
+
+    base = "/Volumes/c/bronze/landing/sgs/serie=1/extracao="
+    linhas = [
+        ("01/01/2024", "5.10", base + "20240102T100000Z.jsonl"),
+        ("01/01/2024", "5.20", base + "20240103T090000Z.jsonl"),   # mais recente: é a que deve ficar
+        ("01/01/2024", "5.00", base + "20240101T235959Z.jsonl"),
+    ]
+    df = spark.createDataFrame(linhas, "data string, valor string, _arquivo_origem string").withColumn(
+        "_extracao_ts", F.expr(EXPR_EXTRACAO_TS)
+    )
+    assert df.filter("_extracao_ts IS NULL").count() == 0
+    janela = Window.partitionBy("data").orderBy(F.col("_extracao_ts").desc())
+    ficou = df.withColumn("_o", F.row_number().over(janela)).filter("_o = 1").collect()
+    assert [r.valor for r in ficou] == ["5.20"]
+    fora_do_padrao = spark.createDataFrame([("/x/arquivo.jsonl",)], "_arquivo_origem string").select(
+        F.expr(EXPR_EXTRACAO_TS).alias("t")
+    )
+    assert fora_do_padrao.collect()[0].t is None
+
+
+def silver(spark, linhas):
+    spark.createDataFrame(
+        linhas, "serie_codigo int, data_ref date, valor decimal(18,6), dq_valor_plausivel boolean"
+    ).createOrReplaceTempView("silver")
+
+
+def d(txt):
+    from datetime import date
+    return date.fromisoformat(txt)
+
+
+def test_gold_dolar_mensal(spark):
+    silver(spark, [
+        (1, d("2024-01-02"), Decimal("4.00"), True), (1, d("2024-01-31"), Decimal("5.00"), True),
+        (1, d("2024-02-01"), Decimal("6.00"), True), (1, d("2024-02-02"), Decimal("999"), False),
+        (433, d("2024-01-01"), Decimal("0.5"), True),
+    ])
+    r = spark.sql(SELECT_DOLAR_MENSAL + " ORDER BY mes").collect()
+    assert [str(x.mes) for x in r] == ["2024-01-01", "2024-02-01"]
+    assert [x.n_cotacoes for x in r] == [2, 1]                      # a marcada como implausível não entra
+    assert r[0].fechamento == Decimal("5.00") and r[0].media == Decimal("4.5000")
+    assert r[0].variacao_pct_fechamento_mes is None                 # primeiro mês não tem anterior
+    assert r[1].variacao_pct_fechamento_mes == Decimal("20.00")     # 5 -> 6
+
+
+def test_gold_juro_real(spark):
+    meses = [(433, d(f"2024-{m:02d}-01"), Decimal("1.0"), True) for m in range(1, 13)]
+    selic = [(432, d("2024-01-10"), Decimal("10.0"), True), (432, d("2024-06-10"), Decimal("12.0"), True),
+             (432, d("2025-03-10"), Decimal("14.0"), True)]
+    parcial = [(433, d("2025-01-01"), Decimal("0.5"), True)]
+    silver(spark, meses + selic + parcial)
+    r = {x.ano: x for x in spark.sql(SELECT_JURO_REAL).collect()}
+    assert r[2024].meses_ipca == 12 and r[2024].ano_completo is True
+    assert r[2024].ipca_acumulado_pct == Decimal("12.68")           # (1,01^12 - 1) * 100
+    assert r[2024].selic_meta_media_pct == Decimal("11.00") and r[2024].selic_meta_fim_pct == Decimal("12.000000")
+    assert r[2024].juro_real_aprox_pct == Decimal("-1.49")          # (1,11 / 1,126825 - 1) * 100
+    assert r[2025].meses_ipca == 1 and r[2025].ano_completo is False
+    assert sum(x.meses_ipca for x in r.values()) == 13              # a Gold bate com a Silver
+    assert sum(x.dias_selic for x in r.values()) == 3

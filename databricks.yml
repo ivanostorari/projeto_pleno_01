@@ -1,0 +1,28 @@
+# Databricks Asset Bundle do lakehouse de séries do Banco Central (SGS).
+# Comandos (na raiz do projeto):
+#   databricks bundle validate -p dev
+#   databricks bundle deploy   -p dev
+#   databricks bundle run sgs_lakehouse -p dev
+bundle:
+  name: lakehouse_sgs
+
+include:
+  - resources/*.yml
+
+variables:
+  catalogo:
+    description: Catálogo do Unity Catalog onde ficam bronze, silver e gold
+    default: lakehouse_sgs
+  anos_historico:
+    description: Quantos anos de histórico baixar da API (a partir de 1º de janeiro)
+    default: "5"
+  series:
+    description: Séries do SGS no formato código:nome, separadas por vírgula
+    default: "1:dolar_venda,432:selic_meta,433:ipca_mensal"
+
+targets:
+  dev:
+    mode: development
+    default: true
+    # O host do workspace vem do perfil criado por: databricks auth login --profile dev
+    # (nada de token ou senha neste arquivo).

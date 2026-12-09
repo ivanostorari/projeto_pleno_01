@@ -1,0 +1,15 @@
+[tool.ruff]
+line-length = 120
+extend-exclude = ["src/0*"]  # notebooks do Databricks usam dbutils/spark/display injetados
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff.lint.per-file-ignores]
+# Páginas HTML/CSS embutidas em strings e tabelas de dados de teste têm linhas longas por natureza.
+"src/relatorio_html.py" = ["E501"]
+"scripts/*" = ["E501"]
+"tests/*" = ["E501"]

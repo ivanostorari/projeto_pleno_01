@@ -1,0 +1,18 @@
+# Segredos: nunca no repositório
+.env
+.env.*
+*.pem
+*.key
+.databrickscfg
+secrets*
+
+# Databricks / Python
+.databricks/
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+spark-warehouse/
+metastore_db/
+derby.log
