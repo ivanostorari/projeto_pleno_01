@@ -95,6 +95,10 @@ O notebook mostra o perfil do dado (mínimo, máximo, datas) **antes** das regra
 | Job em YAML (DAB) | `databricks.yml`, `resources/sgs_job.yml` | `docs/VALIDACAO.md`, seção 5 |
 | Commits ao longo do trabalho | histórico do Git | `git log --oneline` |
 
+> **Executado em 09/12/2026** no Databricks Free Edition: 2 execuções do Job com 10/10 tarefas em sucesso e a 2ª com
+> `MERGE: 0 inseridas · 0 atualizadas`. Números, logs e `DESCRIBE HISTORY` em `docs/VALIDACAO.md`; o relatório
+> gerado por essa execução está em `docs/relatorio.html`.
+>
 > As colunas de evidência só valem depois de rodar no seu workspace: preencha `docs/VALIDACAO.md` com os números e
 > prints **reais** da sua execução. Os testes locais não substituem isso.
 
@@ -114,7 +118,8 @@ src/
   sgs_sql.py              # expressões de conversão da Silver
   relatorio_html.py       # gerador do HTML (Python puro: CSS e gráficos SVG embutidos)
 docs/
-  VALIDACAO.md           # evidências da execução real (preencher depois de rodar)
+  VALIDACAO.md           # evidências da execução real (preenchido com a execução de 09/12/2026)
+  relatorio.html          # relatório REAL gerado pelo Job nessa execução
   index.html              # página do projeto (requisitos x arquivos, como rodar)
   exemplo_relatorio.html  # exemplo do relatório com DADOS FICTÍCIOS
 scripts/gerar_exemplo.py  # regenera docs/exemplo_relatorio.html
