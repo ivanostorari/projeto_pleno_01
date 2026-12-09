@@ -110,7 +110,9 @@ Linha impressa pela tarefa `silver`:
 | 1 | `MERGE` | 1ª | 2026-12-09 15:51:41 | 3728 | 0 |
 | 2 | `MERGE` | 2ª | 2026-12-09 15:54:01 | **0** | **0** |
 
-![Histórico Delta da Silver](images/silver_describe_history.png)
+> A tabela acima foi copiada do resultado real de `DESCRIBE HISTORY lakehouse_sgs.silver.sgs_valores`, consultado
+> pelo SQL warehouse. O print da tela ainda não foi anexado; quando for, ficará em
+> `docs/images/silver_describe_history.png`. A versão completa do histórico, até a versão 4, está na seção 8.3.
 
 ## 4. Gold contra a Silver
 
