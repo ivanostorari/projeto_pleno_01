@@ -14,11 +14,12 @@
 ## 0. Teste de acesso à API (antes de rodar o Job)
 
 O Databricks Free Edition acessou `api.bcb.gov.br` sem bloqueio: as três tarefas `extracao_*` baixaram os dados
-de dentro do workspace (seção 1). Resultado da célula de teste num notebook
-(`requests.get(".../bcdata.sgs.433/dados/ultimos/3?formato=json")`):
+de dentro do workspace (seção 1). Resultado da célula de teste rodada num notebook do workspace
+(execução avulsa `run_id = 617570396608867`, SUCCESS), com
+`requests.get("https://api.bcb.gov.br/dados/serie/bcdata.sgs.433/dados/ultimos/3?formato=json", timeout=30).text`:
 
 ```
-<cole aqui o JSON que a célula de teste devolveu no notebook>
+[{"data":"01/08/2026","valor":"-0.32"},{"data":"01/09/2026","valor":"0.82"},{"data":"01/10/2026","valor":"0.14"}]
 ```
 
 ## 1. Landing e Bronze contra a API
