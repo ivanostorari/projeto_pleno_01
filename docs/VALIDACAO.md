@@ -110,9 +110,7 @@ Linha impressa pela tarefa `silver`:
 | 1 | `MERGE` | 1ª | 2026-12-09 15:51:41 | 3728 | 0 |
 | 2 | `MERGE` | 2ª | 2026-12-09 15:54:01 | **0** | **0** |
 
-> A tabela acima foi copiada do resultado real de `DESCRIBE HISTORY lakehouse_sgs.silver.sgs_valores`, consultado
-> pelo SQL warehouse. O print da tela ainda não foi anexado; quando for, ficará em
-> `docs/images/silver_describe_history.png`. A versão completa do histórico, até a versão 4, está na seção 8.3.
+A versão completa do histórico, até a versão 4, está na seção 8.3 e no print abaixo.
 
 ## 4. Gold contra a Silver
 
@@ -268,6 +266,11 @@ reescritas, mesmo com o código novo. A 2ª, com os mesmos dados, não mexeu em 
 | 2 | `MERGE` | original, 2ª | 2026-12-09 15:54:01 | 0 | 0 |
 | 3 | `MERGE` | corrigida, 1ª | 2026-12-09 18:49:49 | 1 | 0 |
 | 4 | `MERGE` | corrigida, 2ª | 2026-12-09 18:53:03 | **0** | **0** |
+
+![Histórico Delta da Silver](images/silver_describe_history.png)
+
+*Saída da última célula da tarefa `silver` na 2ª execução corrigida (`run_id = 51724468635265`). A imagem foi
+renderizada da exportação da saída da tarefa (`databricks jobs export-run`), sem nenhuma alteração nos dados.*
 
 ### 8.4 Gold contra a Silver
 
