@@ -24,6 +24,7 @@ def select_da_gold(tabela: str) -> str:
 
 SELECT_DOLAR_MENSAL = select_da_gold("dolar_mensal")
 SELECT_JURO_REAL = select_da_gold("juro_real_anual")
+SELECT_SELIC_IPCA = select_da_gold("selic_ipca_mensal")
 
 
 @pytest.fixture(scope="module")
@@ -235,3 +236,17 @@ def test_mesma_data_em_extracoes_diferentes_nao_e_rejeicao(spark):
     outra = ARQ.replace("20260101T000000Z", "20260102T000000Z")
     r = [x.regra_violada for x in regras(spark, [(433, "01/01/2024", "0.4", ARQ), (433, "01/01/2024", "0.5", outra)])]
     assert r == [None, None]
+
+
+def test_gold_selic_ipca_mensal_acumula_12_meses_so_quando_tem_os_12(spark):
+    ipca = [(433, d(f"{2024 + (m - 1) // 12}-{(m - 1) % 12 + 1:02d}-01"), Decimal("1.0"), True) for m in range(1, 14)]
+    selic = [(432, d("2024-01-31"), Decimal("11.75"), True), (432, d("2024-01-15"), Decimal("11.25"), True),
+             (432, d("2025-03-01"), Decimal("14.25"), True)]   # março de 2025: Selic sem IPCA
+    silver(spark, ipca + selic)
+    r = {str(x.mes): x for x in spark.sql(SELECT_SELIC_IPCA).collect()}
+    assert r["2024-11-01"].ipca_12m_pct is None                     # só 11 meses até aqui
+    assert r["2024-12-01"].ipca_12m_pct == Decimal("12.68")         # 1,01^12 - 1
+    assert r["2025-01-01"].ipca_12m_pct == Decimal("12.68")         # janela anda: fev/24 a jan/25
+    assert r["2024-01-01"].selic_meta_fim_mes_pct == Decimal("11.750000")   # último dia do mês, não o maior
+    assert r["2025-03-01"].ipca_mensal_pct is None and r["2025-03-01"].meses_ipca == 0
+    assert sum(x.meses_ipca for x in r.values()) == 13 and sum(x.dias_selic for x in r.values()) == 3

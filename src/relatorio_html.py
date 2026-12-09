@@ -78,6 +78,53 @@ def grafico_linha(meses: list[date], valores: list[float], titulo: str) -> str:
     return "".join(partes)
 
 
+def grafico_linhas(meses: list[date], series: list[tuple[str, str, list]], titulo: str) -> str:
+    """Várias linhas no mesmo eixo (em %). series: [(nome, classe CSS, valores)]; valor None interrompe a linha."""
+    todos = [v for _, _, valores in series for v in valores if v is not None]
+    if len(meses) < 2 or len(todos) < 2:
+        return '<p class="vazio">Dados insuficientes para o gráfico.</p>'
+    lo, hi = min(0.0, min(todos)), max(todos) * 1.1 or 1.0
+    larg_util, alt_util = LARGURA - MARGEM_E - MARGEM_D, ALTURA - MARGEM_S - MARGEM_I
+
+    def x(i):
+        return MARGEM_E + larg_util * i / (len(meses) - 1)
+
+    def y(v):
+        return MARGEM_S + alt_util * (1 - (v - lo) / (hi - lo))
+
+    partes = [
+        f'<svg viewBox="0 0 {LARGURA} {ALTURA}" role="img" aria-label="{escape(titulo)}" class="grafico">',
+        f"<title>{escape(titulo)}</title>",
+    ]
+    for t in _ticks(lo, hi):
+        partes.append(
+            f'<line class="grade" x1="{MARGEM_E}" x2="{LARGURA - MARGEM_D}" y1="{y(t):.1f}" y2="{y(t):.1f}"/>'
+            f'<text class="eixo" x="{MARGEM_E - 8}" y="{y(t) + 4:.1f}" text-anchor="end">{fmt(t, 1)}%</text>'
+        )
+    passo_x = max(1, len(meses) // 8)
+    for i, m in enumerate(meses):
+        if i % passo_x == 0 or i == len(meses) - 1:
+            partes.append(
+                f'<text class="eixo" x="{x(i):.1f}" y="{ALTURA - 14}" text-anchor="middle">{rotulo_mes(m)}</text>'
+            )
+    for nome, classe, valores in series:
+        trecho = []
+        for i, v in enumerate(valores + [None]):
+            if v is not None:
+                trecho.append(f"{x(i):.1f},{y(v):.1f}")
+                continue
+            if len(trecho) > 1:
+                partes.append(f'<polyline class="linha {classe}" points="{" ".join(trecho)}"/>')
+            trecho = []
+        ultimo = next(((i, v) for i, v in reversed(list(enumerate(valores))) if v is not None), None)
+        if ultimo:
+            i, v = ultimo
+            partes.append(f'<circle class="ponto {classe}" cx="{x(i):.1f}" cy="{y(v):.1f}" r="3.2">'
+                          f"<title>{escape(nome)} em {rotulo_mes(meses[i])}: {fmt(v, 2)}%</title></circle>")
+    partes.append("</svg>")
+    return "".join(partes)
+
+
 def grafico_barras(anos: list[dict], titulo: str) -> str:
     """Barras agrupadas por ano: IPCA acumulado x Selic meta média (em %). Ano parcial leva asterisco."""
     anos = [a for a in anos if a["ipca"] is not None or a["selic"] is not None]
@@ -175,7 +222,7 @@ h1{font-size:1.7rem;margin:0 0 4px}h2{font-size:1.2rem;margin:36px 0 10px}
 .grafico{width:100%;min-width:600px;height:auto;display:block}
 .grade{stroke:var(--borda);stroke-width:1}.eixo{fill:var(--suave);font-size:11px}
 .linha{fill:none;stroke:var(--linha);stroke-width:2.2}.ponto{fill:var(--linha)}
-.barra-ipca{fill:var(--ipca)}.barra-selic{fill:var(--selic)}.valor{fill:var(--texto);font-size:10.5px}
+.barra-ipca{fill:var(--ipca)}.barra-selic{fill:var(--selic)}.linha.serie-ipca{stroke:var(--ipca)}.linha.serie-selic{stroke:var(--selic)}.ponto.serie-ipca{fill:var(--ipca)}.ponto.serie-selic{fill:var(--selic)}.valor{fill:var(--texto);font-size:10.5px}
 .legenda{display:flex;gap:18px;flex-wrap:wrap;color:var(--suave);font-size:.9rem;margin:8px 4px 0}
 .legenda i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 .rolagem{overflow-x:auto;background:var(--cartao);border:1px solid var(--borda);border-radius:12px}
@@ -194,11 +241,87 @@ a{color:var(--linha)}
 """
 
 
-def gerar_html(dolar: list[dict], juro: list[dict], qualidade: list[dict], meta: dict) -> str:
+def _status_execucao(execucao: list[dict]) -> tuple[str, str]:
+    """(selo, detalhe) da execução a partir das linhas de silver.pipeline_execucoes."""
+    if not execucao:
+        return '<span class="selo neutro">sem registro</span>', "execução fora do Job ou sem auditoria"
+    falhas = [e["tarefa"] for e in execucao if e["status"] != "SUCESSO"]
+    if falhas:
+        return '<span class="selo ruim">com falhas</span>', "tarefas sem sucesso: " + ", ".join(falhas)
+    return '<span class="selo bom">sucesso</span>', f"{len(execucao)} tarefa(s) concluída(s) até o relatório"
+
+
+def _secao_qualidade(metricas: list[dict]) -> tuple[list[str], str]:
+    """Cartões de total processado/aprovado/rejeitado/taxa e a tabela por série (silver.dq_metricas)."""
+    if not metricas:
+        return [], '<p class="vazio">Sem métricas de qualidade.</p>'
+    avaliados = sum(int(m["avaliados"]) for m in metricas)
+    aprovados = sum(int(m["aprovados"]) for m in metricas)
+    rejeitados = sum(int(m["rejeitados"]) for m in metricas)
+    taxa = aprovados / avaliados * 100 if avaliados else None
+    cartoes = [
+        _cartao("Total processado", fmt(avaliados, 0), "linhas da Bronze avaliadas nesta execução"),
+        _cartao("Aprovados", fmt(aprovados, 0), "passaram em todas as regras de rejeição"),
+        _cartao("Rejeitados", fmt(rejeitados, 0), "detalhe em silver.sgs_rejeitados"),
+        _cartao("Taxa de aprovação", fmt(taxa, 2, "%"), "aprovados ÷ avaliados"),
+    ]
+    tabela = _tabela(
+        "silver.dq_metricas: qualidade por série nesta execução",
+        ["Série", "Avaliados", "Aprovados", "Rejeitados", "Fora do plausível", "Taxa de aprovação"],
+        [[str(m["serie_codigo"]), fmt(m["avaliados"], 0), fmt(m["aprovados"], 0), fmt(m["rejeitados"], 0),
+          fmt(m["marcados_implausiveis"], 0), fmt(m["taxa_aprovacao_pct"], 2, "%")]
+         for m in sorted(metricas, key=lambda m: m["serie_codigo"])])
+    return cartoes, tabela
+
+
+def _data(valor) -> str:
+    return valor.strftime("%d/%m/%Y") if isinstance(valor, date) else "—"
+
+
+def gerar_html(dolar: list[dict], juro: list[dict], qualidade: list[dict], meta: dict, *,
+               mensal: list[dict] | None = None, metricas: list[dict] | None = None,
+               execucao: list[dict] | None = None, fontes: list[dict] | None = None) -> str:
     """dolar: linhas de gold.dolar_mensal · juro: gold.juro_real_anual · qualidade: silver.dq_resultados (última execução)
-    meta: catalogo, gerado_em (datetime) e, opcionalmente, aviso (texto que aparece em destaque)."""
+    meta: catalogo, gerado_em (datetime) e, opcionalmente, aviso (texto em destaque) e job_run_id.
+    Opcionais: mensal (gold.selic_ipca_mensal), metricas (silver.dq_metricas da execução),
+    execucao (silver.pipeline_execucoes da execução) e fontes (período e última data de cada série na Silver)."""
     dolar = sorted(dolar, key=lambda r: r["mes"])
     juro = sorted(juro, key=lambda r: r["ano"])
+    mensal = sorted(mensal or [], key=lambda r: r["mes"])
+    execucao = sorted(execucao or [], key=lambda r: (r.get("inicio") is None, r.get("inicio") or datetime.min))
+    fontes = sorted(fontes or [], key=lambda r: r["serie_codigo"])
+
+    selo, detalhe_status = _status_execucao(execucao)
+    ultima_data = max((f["ate"] for f in fontes if f.get("ate")), default=None)
+    cartoes_dq, tabela_metricas = _secao_qualidade(metricas or [])
+    cartoes_execucao = [
+        f'<div class="cartao"><p class="cartao-rotulo">Status da execução</p><p class="cartao-valor">{selo}</p>'
+        f'<p class="cartao-detalhe">{escape(detalhe_status)}</p></div>',
+        _cartao("Última atualização dos dados", _data(ultima_data), "data mais recente entre as séries"),
+    ] + cartoes_dq
+
+    meses_12 = mensal[-36:]
+    grafico3 = grafico_linhas(
+        [r["mes"] for r in meses_12],
+        [("Meta Selic no fim do mês", "serie-selic", [num(r["selic_meta_fim_mes_pct"]) for r in meses_12]),
+         ("IPCA acumulado em 12 meses", "serie-ipca", [num(r["ipca_12m_pct"]) for r in meses_12])],
+        "Meta Selic e IPCA acumulado em 12 meses, em porcentagem") if mensal else '<p class="vazio">Sem dados.</p>'
+    tabela_mensal = _tabela(
+        "gold.selic_ipca_mensal: últimos 12 meses",
+        ["Mês", "IPCA do mês", "IPCA em 12 meses", "Meta Selic no fim do mês"],
+        [[rotulo_mes(r["mes"]), fmt(r["ipca_mensal_pct"], 2, "%"), fmt(r["ipca_12m_pct"], 2, "%"),
+          fmt(r["selic_meta_fim_mes_pct"], 2, "%")] for r in reversed(mensal[-12:])]) if mensal else ""
+    tabela_fontes = _tabela(
+        "Fontes e períodos usados nos indicadores (API SGS, Banco Central do Brasil)",
+        ["Série", "Nome", "De", "Até (última atualização)", "Linhas na Silver"],
+        [[str(f["serie_codigo"]), escape(str(f["serie_nome"])), _data(f.get("de")), _data(f.get("ate")),
+          fmt(f["linhas"], 0)] for f in fontes]) if fontes else '<p class="vazio">Sem dados de fontes.</p>'
+    tabela_execucao = _tabela(
+        f"silver.pipeline_execucoes: execução {meta.get('job_run_id', '—')}",
+        ["Tarefa", "Status", "Duração", "Lidos", "Gravados", "Rejeitados"],
+        [[escape(str(e["tarefa"])), escape(str(e["status"])), fmt(e.get("duracao_s"), 1, " s"),
+          fmt(e.get("registros_lidos"), 0), fmt(e.get("registros_gravados"), 0), fmt(e.get("registros_rejeitados"), 0)]
+         for e in execucao]) if execucao else '<p class="vazio">Sem registro de execução (notebook rodado fora do Job).</p>'
 
     cartoes = []
     if dolar:
@@ -256,6 +379,9 @@ Fonte: API SGS do Banco Central do Brasil.</p>
 {aviso}
 <section aria-label="Indicadores"><div class="cartoes">{"".join(cartoes) or '<p class="vazio">Sem dados.</p>'}</div></section>
 
+<h2>Esta execução</h2>
+<section aria-label="Execução e qualidade"><div class="cartoes">{"".join(cartoes_execucao)}</div></section>
+
 <h2>Como o dólar variou mês a mês</h2>
 <div class="painel">{grafico1}</div>
 <p class="nota">Fechamento = última cotação do mês (dólar venda, R$ por US$). Cotações marcadas como fora do intervalo plausível não entram.</p>
@@ -270,10 +396,25 @@ capitalizada dia a dia só nos meses com IPCA publicado. A série 432 é a <em>m
 o resultado é uma aproximação do juro real realizado. * ano parcial (menos de 12 meses de IPCA).</p>
 {tabela_juro}
 
+<h2>Como a Selic e a inflação evoluíram mês a mês</h2>
+<div class="painel">{grafico3}</div>
+<div class="legenda"><span><i style="background:var(--selic)"></i>Meta Selic no fim do mês (% a.a.)</span>
+<span><i style="background:var(--ipca)"></i>IPCA acumulado em 12 meses</span></div>
+<p class="nota">Últimos 36 meses. O IPCA em 12 meses só aparece quando há os 12 meses de dado.</p>
+{tabela_mensal}
+
 <h2>Qualidade dos dados (Silver)</h2>
+{tabela_metricas}
+<p class="nota">Linhas rejeitadas ficam em <code>silver.sgs_rejeitados</code> com o valor original, a regra e o motivo.</p>
 {tabela_dq}
 
-<footer>Gerado em {escape(gerado)} · Pipeline: API → landing → bronze → silver → gold → este relatório ·
+<h2>Execução do pipeline</h2>
+{tabela_execucao}
+
+<h2>Fontes e períodos</h2>
+{tabela_fontes}
+
+<footer>Gerado em {escape(gerado)} (UTC) · Pipeline: API → landing → bronze → silver → gold → este relatório ·
 Dados: <a href="https://dadosabertos.bcb.gov.br/">Banco Central do Brasil, Dados Abertos</a>.</footer>
 </main>
 </body>

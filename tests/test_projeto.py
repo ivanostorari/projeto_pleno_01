@@ -82,11 +82,11 @@ def test_silver_tem_contrato_comentarios_regras_de_dq_rejeitados_e_metricas():
     assert "datetime.now()" not in silver          # um relógio só (current_timestamp do Spark) por execução
 
 
-def test_gold_tem_duas_tabelas_com_create_e_comment_em_sql():
+def test_gold_tem_tres_tabelas_com_create_e_comment_em_sql():
     gold = (RAIZ / "src" / "04_gold.py").read_text(encoding="utf-8")
-    assert gold.count("CREATE OR REPLACE TABLE") == 2
-    assert "gold.dolar_mensal" in gold and "gold.juro_real_anual" in gold
-    assert gold.count("COMMENT '") == 2
+    assert gold.count("CREATE OR REPLACE TABLE") == 3
+    assert "gold.dolar_mensal" in gold and "gold.juro_real_anual" in gold and "gold.selic_ipca_mensal" in gold
+    assert gold.count("COMMENT '") == 3
 
 
 SEGREDO = re.compile(r"(api[_-]?key|token|secret|senha|password)\s*[:=]\s*['\"]?[A-Za-z0-9_\-]{12,}", re.I)

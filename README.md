@@ -33,7 +33,8 @@ flowchart LR
     B -.->|linhas rejeitadas| R[(silver.sgs_rejeitados)]
     S -->|04_gold| G1[(gold.dolar_mensal)]
     S -->|04_gold| G2[(gold.juro_real_anual)]
-    G1 & G2 -->|05_relatorio_html| H[/gold.relatorios<br/>relatorio.html/]
+    S -->|04_gold| G3[(gold.selic_ipca_mensal)]
+    G1 & G2 & G3 -->|05_relatorio_html| H[/gold.relatorios<br/>relatorio.html/]
     X[06_auditoria<br/>run_if: ALL_DONE] -.-> E[(silver.pipeline_execucoes)]
 ```
 
@@ -42,7 +43,7 @@ flowchart LR
 | **Landing** | guardar o que a API entregou, sem mudar nada, uma extração por arquivo | volume `bronze.landing`: `sgs/serie=<código>/extracao=<UTC>.jsonl` |
 | **Bronze** | o mesmo dado em tabela, tudo texto, com arquivo de origem e hora da extração | `bronze.sgs_dolar_venda`, `bronze.sgs_selic_meta`, `bronze.sgs_ipca_mensal` |
 | **Silver** | dado tipado com contrato (grão, chave, versão), regras de qualidade, rejeitados e métricas | `silver.sgs_valores`, `silver.sgs_rejeitados`, `silver.dq_resultados`, `silver.dq_metricas` |
-| **Gold** | tabelas que respondem à pergunta de negócio | `gold.dolar_mensal`, `gold.juro_real_anual`, volume `gold.relatorios` |
+| **Gold** | tabelas que respondem à pergunta de negócio | `gold.dolar_mensal`, `gold.juro_real_anual`, `gold.selic_ipca_mensal`, volume `gold.relatorios` |
 | **Auditoria** | uma linha por tarefa e execução, com status, duração e volumes | `silver.pipeline_execucoes` |
 
 Tudo fica dentro de **um catálogo** (`lakehouse_sgs`, configurável).
@@ -178,6 +179,13 @@ medida sozinha; uma linha pode violar mais de uma).
 </details>
 
 <details>
+<summary><b>gold.selic_ipca_mensal</b>: uma linha por mês</summary>
+
+`mes`, `ipca_mensal_pct`, `ipca_12m_pct` (IPCA composto dos últimos 12 meses; nulo sem os 12 meses de dado),
+`selic_meta_fim_mes_pct` (meta no último dia do mês), `meses_ipca` e `dias_selic` (para a conferência com a Silver).
+</details>
+
+<details>
 <summary><b>gold.juro_real_anual</b>: uma linha por ano</summary>
 
 | Coluna | Descrição |
@@ -250,6 +258,8 @@ FROM lakehouse_sgs.silver.pipeline_execucoes ORDER BY inicio DESC;
 ## O relatório em HTML
 
 A tarefa `relatorio_html` lê a Gold, as métricas de qualidade e a auditoria da execução e grava **uma página única**
+com total processado, aprovados, rejeitados, taxa de aprovação, status da execução, data da última atualização,
+histórico do dólar, evolução mensal da Selic e do IPCA, juro real por ano e as fontes e períodos de cada série
 (sem internet, sem JavaScript, gráficos em SVG, claro e escuro) em `/Volumes/<catalogo>/gold/relatorios/relatorio.html`.
 Também aparece no próprio notebook.
 

@@ -169,3 +169,46 @@ def test_pagina_do_projeto_e_bem_formada_e_aponta_para_arquivos_que_existem():
 def test_paginas_nao_tem_cara_de_segredo(arquivo):
     texto = (RAIZ / "docs" / arquivo).read_text(encoding="utf-8")
     assert not re.search(r"(api[_-]?key|token|secret|senha|password)\s*[:=]", texto, re.I)
+
+
+EXTRAS = {
+    "mensal": [{"mes": date(2026, m, 1), "ipca_mensal_pct": Decimal("0.4"),
+                "ipca_12m_pct": None if m < 3 else Decimal("4.5"), "selic_meta_fim_mes_pct": Decimal("15")}
+               for m in range(1, 6)],
+    "metricas": [{"serie_codigo": 1, "avaliados": 100, "aprovados": 98, "rejeitados": 2, "marcados_implausiveis": 1,
+                  "taxa_aprovacao_pct": Decimal("98.00")},
+                 {"serie_codigo": 433, "avaliados": 100, "aprovados": 100, "rejeitados": 0, "marcados_implausiveis": 0,
+                  "taxa_aprovacao_pct": Decimal("100.00")}],
+    "execucao": [{"tarefa": "silver", "status": "SUCESSO", "inicio": datetime(2026, 12, 9, 15), "duracao_s": 31.0,
+                  "registros_lidos": 200, "registros_gravados": 0, "registros_rejeitados": 2}],
+    "fontes": [{"serie_codigo": 433, "serie_nome": "ipca_mensal", "de": date(2021, 1, 1), "ate": date(2026, 10, 1),
+                "linhas": 70}],
+}
+
+
+def test_relatorio_mostra_totais_taxa_status_evolucao_e_fontes():
+    html = gerar_html([dolar(date(2026, 1, 1), 5.0), dolar(date(2026, 2, 1), 5.5)], [juro(2025, 4.5, 12.0)], DQ,
+                      {**META, "job_run_id": "999"}, **EXTRAS)
+    v = analisar(html)
+    textos = " ".join(v.texto)
+    assert "Total processado" in textos and "200" in textos and "Rejeitados" in textos
+    assert "99,00%" in textos                                   # taxa geral: 198 ÷ 200
+    assert "sucesso" in textos and "execução 999" in textos
+    assert "01/10/2026" in textos                               # última atualização = data mais recente das séries
+    assert "Meta Selic e IPCA acumulado em 12 meses" in html and "serie-ipca" in html and "serie-selic" in html
+    assert "Fontes e períodos" in textos and "01/01/2021" in textos
+    assert sum(1 for t, a in v.tags if t == "svg" and a.get("role") == "img") == 3
+
+
+def test_status_com_falha_aparece_em_destaque():
+    falha = {**EXTRAS, "execucao": [{**EXTRAS["execucao"][0], "status": "FALHA"}]}
+    html = gerar_html([], [], [], META, **falha)
+    assert "com falhas" in html and "tarefas sem sucesso: silver" in html
+
+
+def test_grafico_de_linhas_interrompe_onde_falta_valor():
+    from relatorio_html import grafico_linhas
+    meses = [date(2026, m, 1) for m in range(1, 6)]
+    svg = grafico_linhas(meses, [("x", "serie-ipca", [1.0, 2.0, None, 3.0, 4.0])], "t")
+    assert svg.count("<polyline") == 2                          # dois trechos: antes e depois do buraco
+    assert "insuficientes" in grafico_linhas(meses[:1], [("x", "c", [1.0])], "t")
