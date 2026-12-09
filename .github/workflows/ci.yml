@@ -17,4 +17,6 @@ jobs:
           java-version: "17"
       - run: pip install -r requirements-dev.txt
       - run: ruff check .
-      - run: python -m pytest -q
+      - run: python -m pytest -q -rs
+        env:
+          EXIGIR_DELTA: "1"   # os testes de MERGE com Delta têm que rodar aqui, nunca ficar como "skipped"

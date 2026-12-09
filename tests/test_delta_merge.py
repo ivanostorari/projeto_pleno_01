@@ -13,10 +13,14 @@ from decimal import Decimal
 
 import pytest
 
-pytest.importorskip("pyspark")
-delta = pytest.importorskip("delta")
-if os.name == "nt" and not os.environ.get("HADOOP_HOME"):
-    pytest.skip("Delta no Windows precisa de HADOOP_HOME/winutils: roda no CI (Linux)", allow_module_level=True)
+# No CI (EXIGIR_DELTA=1) estes testes não podem ser pulados: se o Delta faltar, o import quebra e o CI falha.
+if os.environ.get("EXIGIR_DELTA") == "1":
+    import delta
+else:
+    pytest.importorskip("pyspark")
+    delta = pytest.importorskip("delta")
+    if os.name == "nt" and not os.environ.get("HADOOP_HOME"):
+        pytest.skip("Delta no Windows precisa de HADOOP_HOME/winutils: roda no CI (Linux)", allow_module_level=True)
 
 from pyspark.sql import SparkSession  # noqa: E402
 
