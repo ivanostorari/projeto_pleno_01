@@ -119,17 +119,51 @@ As duas tabelas Gold foram criadas com `COMMENT` (conferido em `information_sche
 
 ## 5. Bundle
 
+Databricks CLI v1.30.0, perfil `dev` autenticado pelo navegador (`databricks auth login`), sem token no repositório.
+
 ```
-databricks bundle validate -p dev   →  <cole a saída>
-databricks bundle deploy   -p dev   →  <cole a saída>
+> databricks bundle validate -p dev
+Name: lakehouse_sgs
+Target: dev
+Workspace:
+  User: programadordev41@gmail.com
+  Path: /Workspace/Users/programadordev41@gmail.com/.bundle/lakehouse_sgs/dev
+
+Validation OK!
+
+> databricks bundle deploy -p dev
+Uploading bundle files to /Workspace/Users/programadordev41@gmail.com/.bundle/lakehouse_sgs/dev/files...
+Created jobs.sgs_lakehouse
+Resources: 1 created, 0 changed, 0 deleted, 0 unchanged
+
+> databricks bundle run sgs_lakehouse -p dev
+2026-12-09 11:49:50 "[dev programadordev41] sgs_lakehouse" QUEUED
+2026-12-09 11:49:54 "[dev programadordev41] sgs_lakehouse" RUNNING
+2026-12-09 11:52:27 "[dev programadordev41] sgs_lakehouse" TERMINATED SUCCESS
 ```
 
 ## 6. Resposta à pergunta de negócio
 
-`<2 a 4 linhas: o que as tabelas Gold mostram sobre dólar, Selic e inflação, com os números reais>`
+Tabela `gold.juro_real_anual`:
+
+| Ano | IPCA acumulado | Selic meta média | Juro real aprox. |
+|---:|---:|---:|---:|
+| 2021 | 10,06% | 4,54% | **−5,02%** |
+| 2022 | 5,78% | 12,55% | +6,39% |
+| 2023 | 4,62% | 13,30% | +8,29% |
+| 2024 | 4,83% | 10,94% | +5,83% |
+| 2025 | 4,26% | 14,42% | +9,74% |
+| 2026 (até out., parcial) | 4,10% | 14,36% | +9,86% |
+
+**Os juros perderam da inflação só em 2021**: o IPCA de 10,06% ficou acima da Selic média de 4,54% (juro real de
+cerca de −5%). De 2022 em diante a Selic subiu e ganhou da inflação todo ano, com juro real entre +5,8% e +9,9%.
+O dólar (`gold.dolar_mensal`) oscilou entre R$ 4,62 e R$ 6,21 no período, sem seguir a inflação mês a mês.
 
 ## 7. Onde travou e como foi resolvido
 
 | Problema | Como foi resolvido |
 |---|---|
-| `<ex.: a API foi bloqueada no Free Edition>` | `<o que você fez>` |
+| `bundle validate` falhava com "Unable to locate the bundle root" | O comando era rodado fora da pasta do projeto. Rodando na pasta que tem o `databricks.yml`, deu `Validation OK!` |
+| A 1ª tentativa de `bundle deploy` falhou com `Organization ... has been cancelled or is not active yet (403 PERMISSION_DENIED)` | A conta do Free Edition ainda estava ativando. Depois de abrir o workspace no navegador, o mesmo `deploy` funcionou sem mudar nada no projeto |
+| Teste local de segredos acusava arquivos de um `.venv` dentro do projeto | O teste passou a ignorar ambientes virtuais e caches (commit "Testes: varredura de segredos ignora ambientes virtuais e caches") |
+| Testes Spark locais pulados no PC (Java 8; o PySpark 4 precisa de Java 17) | Rodam no CI do GitHub (Java 17), que passou |
