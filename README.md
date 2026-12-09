@@ -37,6 +37,7 @@ flowchart LR
     L -->|02_bronze<br/>parametrizada| B[(bronze.sgs_*<br/>1 tabela por série)]
     B -->|03_silver<br/>regras de DQ + MERGE| S[(silver.sgs_valores)]
     B -.->|linhas rejeitadas| R[(silver.sgs_rejeitados)]
+    B -.->|revisão inválida de data que já tinha valor| RV[(silver.sgs_revisoes_rejeitadas)]
     S -->|04_gold| G1[(gold.dolar_mensal)]
     S -->|04_gold| G2[(gold.juro_real_anual)]
     S -->|04_gold| G3[(gold.selic_ipca_mensal)]
@@ -48,7 +49,7 @@ flowchart LR
 |---|---|---|
 | **Landing** | guardar o que a API entregou, sem mudar nada, uma extração por arquivo | volume `bronze.landing`: `sgs/serie=<código>/extracao=<UTC>.jsonl` |
 | **Bronze** | o mesmo dado em tabela, tudo texto, com arquivo de origem e hora da extração | `bronze.sgs_dolar_venda`, `bronze.sgs_selic_meta`, `bronze.sgs_ipca_mensal` |
-| **Silver** | dado tipado com contrato (grão, chave, versão), regras de qualidade, rejeitados e métricas | `silver.sgs_valores`, `silver.sgs_rejeitados`, `silver.dq_resultados`, `silver.dq_metricas` |
+| **Silver** | dado tipado com contrato (grão, chave, versão), regras de qualidade, rejeitados, revisões rejeitadas e métricas | `silver.sgs_valores`, `silver.sgs_rejeitados`, `silver.sgs_revisoes_rejeitadas`, `silver.dq_resultados`, `silver.dq_metricas` |
 | **Gold** | tabelas que respondem à pergunta de negócio | `gold.dolar_mensal`, `gold.juro_real_anual`, `gold.selic_ipca_mensal`, volume `gold.relatorios` |
 | **Auditoria** | uma linha por tarefa e execução, com status, duração e volumes | `silver.pipeline_execucoes` |
 
@@ -112,8 +113,15 @@ juro_real_pct = ((1 + Selic_período / 100) / (1 + IPCA_período / 100) - 1) × 
 - **Período de referência:** os meses do ano com IPCA publicado (`periodo_inicio` a `periodo_fim`). Ano completo =
   12 meses; o ano corrente é parcial (`ano_completo = false`).
 - **IPCA_período:** variações mensais compostas, `Π(1 + ipca_mês/100) − 1`.
-- **Selic_período:** a meta Selic de cada dia (taxa ao ano) capitalizada dia a dia nesses mesmos meses,
-  `Π(1 + meta_dia/100)^(1/dias_do_ano) − 1`.
+- **Selic_período:** cada meta Selic (taxa ao ano) pesa pelos **dias em que ficou vigente** dentro desses mesmos
+  meses: `Π(1 + meta/100)^(dias_vigentes/dias_do_ano) − 1`. A vigência vai do dia em que a meta aparece até a
+  véspera da próxima; a última vale até hoje. Assim o resultado não depende de a API mandar uma linha por dia
+  (como faz hoje) ou só as datas de mudança, e um dia que faltar na API continua coberto pela meta vigente.
+- **Cobertura conferida:** a soma dos dias de vigência (`dias_selic_periodo`) tem que ser igual aos dias corridos
+  dos meses com IPCA; se o histórico da Selic começar depois, a tarefa `gold` falha em vez de calcular errado.
+- **Base de dias:** dias corridos (365 ou 366). Com a meta constante o ano inteiro, a Selic do período é exatamente
+  a meta. A convenção oficial de 252 dias úteis precisaria do calendário de feriados da ANBIMA e muda pouco o
+  resultado anual.
 - **Exemplo:** meta de 12% o ano todo e IPCA de 5% → `(1,12 / 1,05 − 1) × 100 = 6,67%` (está nos testes).
 - **Limitação:** a série 432 é a **meta** do Copom, não a taxa efetivamente praticada (Selic over, que costuma ficar
   alguns centésimos abaixo). O resultado é uma aproximação do juro real realizado.
@@ -152,6 +160,21 @@ juro_real_pct = ((1 + Selic_período / 100) / (1 + IPCA_período / 100) - 1) × 
 </details>
 
 <details>
+<summary><b>silver.sgs_revisoes_rejeitadas</b>: revisão mais nova rejeitada, valor anterior mantido</summary>
+
+Refeita a cada execução. Uma linha por (série, data) em que a extração **mais nova** trouxe um valor inválido para
+uma data que já tinha valor válido. A Silver e a Gold seguem com o último valor válido; o relatório mostra o aviso.
+Quando chega uma versão válida mais nova, a data sai daqui.
+
+| Coluna | Descrição |
+|---|---|
+| `serie_codigo`, `data_ref` | série e data |
+| `valor_em_uso`, `extracao_em_uso` | último valor válido (o que está na Silver) e de qual extração veio |
+| `valor_rejeitado`, `regra_violada`, `motivo_rejeicao` | a revisão rejeitada, como veio da API, e por quê |
+| `extracao_rejeitada`, `arquivo_rejeitado` | extração e arquivo da landing da revisão rejeitada |
+</details>
+
+<details>
 <summary><b>silver.dq_resultados</b> e <b>silver.dq_metricas</b>: qualidade por execução</summary>
 
 `dq_resultados`: `run_id`, `executado_em`, `regra`, `serie_codigo`, `linhas_violadoras`, `decisao` (cada regra
@@ -175,20 +198,37 @@ medida sozinha; uma linha pode violar mais de uma).
 | `registros_lidos`, `registros_gravados`, `registros_rejeitados` | BIGINT | volumes da tarefa |
 | `mensagem_erro` | STRING | mensagem da falha, sem segredo nem dado pessoal |
 | `registrado_por` | STRING | `tarefa` (o próprio notebook) ou `auditoria` |
+
+O serverless do Free Edition **repete sozinho** a tarefa que falhou (a API mostra `attempt_number` 0, 1…, mesmo sem
+retentativa no YAML). A auditoria usa o resultado da **última tentativa** de cada tarefa: falhou e deu certo na
+repetição conta como sucesso. Ela grava uma linha por tarefa, com "N tentativas; a última: …" na mensagem, e não
+duplica a própria linha quando ela mesma é repetida.
 </details>
 
 <details>
 <summary><b>gold.dolar_mensal</b>: uma linha por mês</summary>
 
-`mes`, `n_cotacoes`, `media`, `minimo`, `maximo`, `fechamento` (última cotação do mês) e
-`variacao_pct_fechamento_mes` (contra o fechamento do mês anterior).
+| Coluna | Descrição |
+|---|---|
+| `mes`, `n_cotacoes`, `media`, `minimo`, `maximo` | mês e estatísticas das cotações |
+| `fechamento` | última cotação do mês. **Só é fechamento quando `mes_completo = true`**; no mês em andamento é a última cotação disponível |
+| `variacao_pct_fechamento_mes` | contra o mês **imediatamente** anterior; nula se esse mês faltar |
+| `ultima_cotacao_em` | data da última cotação usada |
+| `mes_completo` | `false` no mês em andamento |
 </details>
 
 <details>
 <summary><b>gold.selic_ipca_mensal</b>: uma linha por mês</summary>
 
-`mes`, `ipca_mensal_pct`, `ipca_12m_pct` (IPCA composto dos últimos 12 meses; nulo sem os 12 meses de dado),
-`selic_meta_fim_mes_pct` (meta no último dia do mês), `meses_ipca` e `dias_selic` (para a conferência com a Silver).
+Uma linha por mês do calendário, **sem buraco**, do primeiro ao último dado das duas séries.
+
+| Coluna | Descrição |
+|---|---|
+| `mes` | mês |
+| `ipca_mensal_pct`, `ipca_12m_pct` | IPCA do mês e composto dos últimos 12 meses (nulo sem os 12 meses de dado) |
+| `selic_meta_fim_mes_pct` | **meta vigente** no fim do mês: a última decisão do Copom até essa data (mês sem linha de Selic recebe a meta anterior; nula só antes da primeira meta conhecida) |
+| `selic_meta_referencia` | data em que a meta foi lida: o último dia do mês ou, no mês corrente, hoje |
+| `meses_ipca`, `dias_selic` | linhas da Silver no mês (para a conferência com a Silver) |
 </details>
 
 <details>
@@ -197,10 +237,10 @@ medida sozinha; uma linha pode violar mais de uma).
 | Coluna | Descrição |
 |---|---|
 | `ano` | ano |
-| `meses_ipca`, `dias_selic`, `dias_selic_periodo` | meses de IPCA; dias de meta Selic no ano e no período |
+| `meses_ipca`, `dias_selic`, `dias_selic_periodo` | meses de IPCA; linhas de meta Selic no ano; dias de vigência da meta no período |
 | `periodo_inicio`, `periodo_fim` | período de referência (meses com IPCA) |
 | `ipca_acumulado_pct` | IPCA acumulado no período |
-| `selic_acumulada_periodo_pct` | meta Selic capitalizada dia a dia no período |
+| `selic_acumulada_periodo_pct` | meta Selic composta pelos dias de vigência no período |
 | `juro_real_pct` | **juro real pela relação de Fisher** |
 | `selic_meta_media_pct`, `selic_meta_fim_pct` | média da meta no ano e meta no último dia |
 | `juro_real_aprox_pct` | referência com a média anual (não usar para concluir em ano parcial) |
@@ -263,11 +303,18 @@ FROM lakehouse_sgs.silver.pipeline_execucoes ORDER BY inicio DESC;
 
 ## O relatório em HTML
 
-A tarefa `relatorio_html` lê a Gold, as métricas de qualidade e a auditoria da execução e grava **uma página única**
-com total processado, aprovados, rejeitados, taxa de aprovação, status da execução, data da última atualização,
-histórico do dólar, evolução mensal da Selic e do IPCA, juro real por ano e as fontes e períodos de cada série
-(sem internet, sem JavaScript, gráficos em SVG, claro e escuro) em `/Volumes/<catalogo>/gold/relatorios/relatorio.html`.
-Também aparece no próprio notebook.
+A tarefa `relatorio_html` lê a Gold, a qualidade, as revisões rejeitadas e a auditoria da execução e grava **uma
+página única** em `/Volumes/<catalogo>/gold/relatorios/relatorio.html` (também aparece no próprio notebook):
+
+- **No topo, a resposta:** uma frase ("A Selic perdeu da inflação em 2021 e ganhou em 2022…") e cartões com o juro
+  real do último ano, a meta Selic vigente, o IPCA em 12 meses e o dólar.
+- **Gráficos primeiro, tabela a um clique:** juro real por ano (acima de zero = Selic ganhou), IPCA × Selic no mesmo
+  período, Selic e IPCA mês a mês, dólar mês a mês. Ao passar o mouse aparecem os valores.
+- **Mês em andamento não é chamado de fechamento:** o cartão e a tabela mostram "última cotação em dd/mm" e
+  "variação no mês até dd/mm", e o ponto do gráfico fica vazado.
+- **Qualidade e execução:** total processado, aprovados, rejeitados, taxa de aprovação, aviso de revisão rejeitada,
+  status de cada tarefa e fontes e períodos de cada série.
+- Sem internet e sem JavaScript (CSS + SVG), modo claro e escuro, cores das séries validadas para daltonismo.
 
 - **Baixar:** no workspace, **Catalog → lakehouse_sgs → gold → relatorios → relatorio.html → Download**.
 - **Ver sem rodar nada:** `docs/relatorio.html` (relatório real de uma execução), `docs/exemplo_relatorio.html`
@@ -283,7 +330,8 @@ Também aparece no próprio notebook.
 | Silver com contrato, DQ e rejeitados rastreáveis | `src/03_silver.py`, `src/silver_regras.py` | `docs/VALIDACAO.md`, seção 8.2 |
 | `MERGE` idempotente (2º run = 0 linhas) | `src/silver_regras.py` (`MERGE_SILVER`), `tests/test_delta_merge.py` | `docs/VALIDACAO.md`, seções 3 e 8.3 |
 | Gold com `COMMENT`, juro real (Fisher) e conferência × Silver | `src/04_gold.py` | `docs/VALIDACAO.md`, seções 8.4 e 8.5 |
-| Job em YAML (DAB) com auditoria | `databricks.yml`, `resources/sgs_job.yml`, `src/06_auditoria.py` | `docs/VALIDACAO.md`, seções 5, 8.6 e 8.7 (falha registrada) |
+| Job em YAML (DAB) com auditoria | `databricks.yml`, `resources/sgs_job.yml`, `src/06_auditoria.py` | `docs/VALIDACAO.md`, seções 5, 8.6, 8.7 e 9.4 (falha registrada) |
+| Revisão final (Selic por vigência, meta mensal, mês parcial, revisões rejeitadas) | `src/04_gold.py`, `src/03_silver.py`, `src/silver_regras.py` | `docs/VALIDACAO.md`, seção 9 |
 | Testes por ambiente | `tests/`, `docs/TESTES.md` | CI do GitHub Actions |
 | Auditoria técnica e plano de correção | `docs/AUDITORIA.md` | histórico do Git (um commit por etapa) |
 
@@ -328,7 +376,7 @@ tests/                    # pytest: funções puras, Spark local e MERGE com Del
 | `PERMISSION_DENIED` ao criar o catálogo | O usuário não pode criar catálogos | `--var catalogo=<nome>` no deploy e `--params catalogo=<nome>` no run |
 | `Organization ... is not active yet (403)` no deploy | Conta nova do Free Edition ainda ativando | Abra o workspace no navegador e rode o deploy de novo |
 | Silver falha em `R5` | Chave repetida depois da deduplicação | Veja `silver.dq_resultados` e a Bronze da série indicada |
-| `auditoria` falha | Alguma tarefa anterior não terminou com sucesso | Veja `mensagem_erro` em `silver.pipeline_execucoes` |
+| `auditoria` falha | Alguma tarefa anterior não terminou com sucesso (a falha é de propósito, para o Job não ficar verde) | Veja `mensagem_erro` em `silver.pipeline_execucoes`. A tarefa aparece com 2 tentativas porque o serverless repete o que falha |
 
 ## Limitações conhecidas
 
@@ -345,7 +393,10 @@ tests/                    # pytest: funções puras, Spark local e MERGE com Del
 ## Possibilidades de evolução
 
 - Gravar na landing só quando o conteúdo mudar (hash do arquivo) e tornar a Bronze incremental (Auto Loader).
-- Trocar a meta (432) pela Selic efetiva (série 11 ou 4189) no cálculo do juro real.
+- Comparar o juro real da meta (432) com o da **Selic efetiva acumulada no mês** (série 4390), nos mesmos meses do
+  IPCA, para medir o tamanho da aproximação.
+- Reduzir o reprocessamento: a cada execução a Bronze relê todas as extrações (na revisão final, 22.372 linhas na
+  Bronze para 3.729 na Silver). Gravar na landing só quando o conteúdo mudar e ler só arquivos novos.
 - Alertas: notificação do Job por e-mail ou webhook quando a `auditoria` falhar.
 - Regras de anomalia estatística (variação diária fora de N desvios) além das faixas fixas.
 - Ambiente `prod` no bundle, com *service principal* e agendamento diário.

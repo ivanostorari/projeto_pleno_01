@@ -14,14 +14,20 @@
 | **Após o plano de correção** | 1ª | `112465565197798` | 14:47 | 3 min 42 s | **11/11** tarefas com sucesso |
 | **Após o plano de correção** | 2ª (idempotência) | `51724468635265` | 14:51 | 12 min 45 s | **11/11** tarefas com sucesso |
 | Após o plano de correção | teste de falha (`anos_historico=0`) | `789233037245433` | 15:06 | — | falhou **de propósito**; falha registrada pela auditoria |
+| Conferência geral | execução normal | `517994712837893` | 16:16 | 3 min 35 s | 11/11 tarefas com sucesso |
+| **Revisão final** | execução com as correções | `102861400136664` | 16:50 | 3 min 42 s | **11/11** tarefas com sucesso |
+| Revisão final | teste de falha (`anos_historico=0`) | `1080657430881285` | 16:55 | — | falhou **de propósito** |
+| Revisão final | teste de falha, auditoria corrigida | `967976162155917` | 16:58 | — | falhou **de propósito**; 1 linha por tarefa |
+| **Revisão final** | execução final | `813703092291546` | 17:06 | 7 min 51 s | **11/11** tarefas com sucesso |
 
-Horários de Brasília. A seção **8** traz as evidências das execuções após o plano de correção (versão atual do
-código). As seções 0 a 7 são da versão original e continuam valendo como histórico.
+Horários no fuso do computador que rodou os comandos (UTC−4); o `DESCRIBE HISTORY` mostra UTC. A seção **9** traz as evidências da revisão final (versão atual do código); a seção **8**, as
+do plano de correção. As seções 0 a 7 são da versão original e continuam valendo como histórico. Os X vermelhos na
+lista de execuções do Job são os testes de falha feitos de propósito.
 
 ![Tarefas do Job em verde](images/job_run.png)
 
 *As 10 tarefas da 1ª execução da versão original (`run_id = 826305854092693`) terminaram em sucesso. Na versão
-atual o grafo ganhou a 11ª tarefa, `auditoria`.*
+atual o grafo ganhou a 11ª tarefa, `auditoria`; os logs das execuções com 11/11 tarefas estão nas seções 8 e 9.*
 
 ## 0. Teste de acesso à API (antes de rodar o Job)
 
@@ -369,3 +375,125 @@ Resultado em `silver.pipeline_execucoes` para o `run_id = 789233037245433`:
 | Testes com Delta precisam do `winutils` no Windows | Ficam pulados no PC e são **obrigatórios** no CI (Linux), com `EXIGIR_DELTA=1` |
 | A máscara de segredos estragava o texto `<token>` dos exemplos | Corrigida a expressão regular e criado um teste para esse caso |
 | `relatorio_html` levou 607 s na 2ª execução | Lentidão pontual do serverless (ver 8.6). Registrado, sem mudança no código |
+
+## 9. Revisão final (versão atual)
+
+Quatro pontos revistos: Selic acumulada pelos dias de vigência, meta vigente em todo mês de
+`gold.selic_ipca_mensal`, integração da auditoria com o Job e, da análise técnica, o mês parcial do dólar e a
+revisão rejeitada. Execução de referência: `run_id = 813703092291546` (11/11 tarefas com sucesso).
+
+### 9.1 Selic acumulada pelos dias de vigência
+
+O formato real da série 432 (consulta na Silver):
+
+| Linhas | De | Até | Dias corridos no período | Buracos entre datas | Linhas em fim de semana | Mudanças de meta |
+|---:|---|---|---:|---:|---:|---:|
+| 2169 | 2021-01-01 | 2026-12-09 | 2169 | 0 | 620 | 31 |
+
+A API manda uma linha por dia corrido. O cálculo antigo contava linhas, e só acertava por causa desse formato. O
+novo calcula a vigência de cada meta (do dia em que aparece até a véspera da próxima) e soma os dias que caem
+nos meses com IPCA. Antes de publicar, rodei o `SELECT` novo **só para leitura** no SQL warehouse e comparei com a
+Gold que estava gravada:
+
+| Ano | Dias no período | Selic no período | Juro real | Antes × depois |
+|---:|---:|---:|---:|---|
+| 2021 | 365 | 4,51% | −5,04% | igual |
+| 2022 | 365 | 12,54% | +6,38% | igual |
+| 2023 | 365 | 13,29% | +8,29% | igual |
+| 2024 | 366 | 10,94% | +5,83% | igual |
+| 2025 | 365 | 14,41% | +9,73% | igual |
+| 2026 | 304 | 11,89% | +7,49% | igual |
+
+Com os dados de hoje o resultado não muda. A correção protege contra dia faltando na API e contra uma série que
+venha só com as datas de mudança. Os testes provam isso: a série só com as mudanças dá o mesmo juro que a série
+diária, e o dia faltando continua coberto pela meta vigente.
+
+### 9.2 Meta Selic vigente em todo mês
+
+`gold.selic_ipca_mensal` agora tem um calendário de meses sem buraco. A meta de cada mês é a vigente no último dia
+(no mês corrente, hoje), e a nova coluna `selic_meta_referencia` diz de que dia ela é. Na execução final:
+
+| Mês | IPCA 12 meses | Meta vigente | Referência |
+|---|---:|---:|---|
+| 2026-12 | — | 13,75% | 2026-12-09 (mês em andamento) |
+| 2026-11 | — | 13,75% | 2026-11-30 |
+| 2026-10 | 4,63% | 13,75% | 2026-10-31 |
+
+72 meses, 0 sem meta. Os 72 meses e as metas são iguais aos da Gold anterior (comparação de leitura no SQL
+warehouse: 0 meses diferentes). Log da tarefa `gold`, com a conferência nova:
+
+```
+OK   dolar_mensal.n_cotacoes = silver (série 1): gold 1490 · silver 1490
+OK   juro_real_anual.meses_ipca = silver (série 433): gold 70 · silver 70
+OK   juro_real_anual.dias_selic = silver (série 432): gold 2169 · silver 2169
+OK   selic_ipca_mensal.meses_ipca = silver (série 433): gold 70 · silver 70
+OK   selic_ipca_mensal.dias_selic = silver (série 432): gold 2169 · silver 2169
+OK   juro_real_anual.dias_selic_periodo = dias corridos dos meses com IPCA: gold 2130 · silver 2130
+OK   selic_ipca_mensal: meses sem meta vigente depois da 1ª meta = 0: gold 0 · silver 0
+```
+
+### 9.3 Mês parcial do dólar e revisão rejeitada (análise técnica)
+
+`gold.dolar_mensal` na execução final:
+
+| Mês | Última cotação | Variação no mês | `ultima_cotacao_em` | `mes_completo` |
+|---|---:|---:|---|---|
+| 2026-12 | 5,6853 | +2,44% (até 09/12) | 2026-12-09 | **false** |
+| 2026-11 | 5,5501 | +2,38% | 2026-11-30 | true |
+
+O relatório mostra "Dólar · última cotação em 09/12" e "variação no mês até 09/12" no lugar de "fechamento". A
+variação agora só compara meses vizinhos.
+
+Revisão rejeitada: a tabela nova `silver.sgs_revisoes_rejeitadas` foi criada com `COMMENT` e ficou **vazia**
+(`count(*) = 0`), porque a API não mandou nenhuma revisão inválida. Log da tarefa `silver`:
+
+```
+Revisões rejeitadas em uso: 0 data(s) com o valor anterior mantido (`lakehouse_sgs`.silver.sgs_revisoes_rejeitadas)
+```
+
+Os três passos de aceitação da análise (valor válido → revisão inválida → nova versão válida) são provados por
+teste com Spark (`test_revisao_rejeitada_mantem_o_valor_anterior_e_fica_sinalizada`), não com dado real.
+
+### 9.4 Auditoria e repetição automática do serverless
+
+Na execução de teste de falha `1080657430881285`, a API de Jobs mostrou **2 tentativas** de cada extração e da
+própria auditoria, sem retentativa configurada no YAML: o serverless do Free Edition repete sozinho o que falha. O
+`max_retries: 0` que testei não teve efeito (0 é o valor padrão) e foi removido. A auditoria passou a usar a
+última tentativa de cada tarefa e a não regravar a própria linha. Resultado em `967976162155917`:
+
+| Tarefa | Linhas | Status | Mensagem |
+|---|---:|---|---|
+| setup | 1 | SUCESSO | — |
+| extracao_dolar_venda, extracao_ipca_mensal, extracao_selic_meta | 1 cada | FALHA | `2 tentativas; a última: Workload failed, see run output for details` |
+| bronze_*, silver, gold, relatorio_html | 1 cada | PULADA | `An upstream task failed.` |
+| auditoria | **1** | FALHA | `tarefas sem sucesso: bronze_dolar_venda, bronze_ipca_mensal, …` (sem nomes repetidos) |
+
+Na execução final `813703092291546`:
+
+```
+11 tarefa(s) (11 tentativa(s)) na execução 813703092291546 · 0 registrada(s) agora pela auditoria
+```
+
+`silver.pipeline_execucoes`: 11 linhas, todas `SUCESSO`.
+
+### 9.5 Idempotência na versão final
+
+`DESCRIBE HISTORY lakehouse_sgs.silver.sgs_valores`, últimas versões:
+
+| Versão | Execução | Horário (UTC) | Inseridas | Atualizadas |
+|---:|---|---|---:|---:|
+| 5 | `517994712837893` | 2026-12-09 20:18:38 | 0 | 0 |
+| 6 | `102861400136664` | 2026-12-09 20:53:22 | 0 | 0 |
+| 7 | `813703092291546` | 2026-12-09 21:12:52 | 0 | 0 |
+
+O código novo não reescreveu nenhuma linha da Silver: as 3729 continuam as mesmas.
+
+### 9.6 Relatório
+
+O relatório da execução final está em [`relatorio.html`](relatorio.html), com o visual novo: resposta no topo,
+gráfico de juro real por ano e mês em andamento sinalizado.
+
+A execução final levou 7 min 51 s, mais que as outras (3 min 35 s a 3 min 42 s). Pela auditoria, o tempo a mais
+ficou em três tarefas que nas outras execuções levam cerca de 20 s: `extracao_selic_meta` (310,5 s),
+`bronze_dolar_venda` (307,1 s) e `bronze_ipca_mensal` (307,0 s). O código dessas tarefas não mudou na revisão:
+é a mesma lentidão pontual do serverless do Free Edition vista na seção 8.6.

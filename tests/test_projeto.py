@@ -77,7 +77,8 @@ def test_silver_tem_contrato_comentarios_regras_de_dq_rejeitados_e_metricas():
     assert "MERGE INTO" in regras and "MERGE_SILVER.format(tabela=SILVER" in silver   # o SQL testado é o executado
     for regra in ("R1 chave sem nulo", "R4 valor no intervalo plausível", "R5 chave sem repetição"):
         assert regra in regras
-    for tabela in ("silver.sgs_rejeitados", "silver.dq_metricas", "silver.dq_resultados"):
+    for tabela in ("silver.sgs_rejeitados", "silver.dq_metricas", "silver.dq_resultados",
+                   "silver.sgs_revisoes_rejeitadas"):
         assert tabela in silver
     assert "datetime.now()" not in silver          # um relógio só (current_timestamp do Spark) por execução
 
@@ -130,6 +131,10 @@ def test_toda_tarefa_registra_a_execucao_e_a_auditoria_roda_sempre_no_fim():
     auditoria = TAREFAS["auditoria"]
     assert auditoria["run_if"] == "ALL_DONE"
     assert {d["task_key"] for d in auditoria["depends_on"]} == set(TAREFAS) - {"auditoria"}
+    notebook = (RAIZ / "src" / "06_auditoria.py").read_text(encoding="utf-8")
+    assert '"attempt_number"' in notebook and "tarefas_com_problema(tarefas_api" in notebook
+    # O serverless repete a auditoria quando ela falha: a repetição não pode gravar a própria linha de novo.
+    assert "if tarefa not in ja_registradas:" in notebook
 
 
 def test_extracao_registra_falha_da_api_antes_de_parar():

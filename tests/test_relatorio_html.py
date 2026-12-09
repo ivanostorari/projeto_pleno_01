@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from relatorio_html import fmt, gerar_html, grafico_barras, grafico_linha, rotulo_mes
+from relatorio_html import fmt, gerar_html, grafico_barras, grafico_juro_real, grafico_linha, rotulo_mes
 
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ / "scripts"))
@@ -86,7 +86,7 @@ def test_pagina_completa_e_bem_formada():
     textos = " ".join(v.texto)
     assert "R$ 5,5000" in textos and "10,00%" in textos        # cartões usam o último mês
     assert "Selic ganhou da inflação" in textos and "2026*" in textos and "08/12/2026 09:30" in textos
-    assert sum(1 for t, a in v.tags if t == "svg" and a.get("role") == "img") == 2
+    assert sum(1 for t, a in v.tags if t == "svg" and a.get("role") == "img") == 3   # juro real, IPCA x Selic, dólar
     assert sum(1 for t, _ in v.tags if t == "table") == 3
 
 
@@ -197,7 +197,7 @@ def test_relatorio_mostra_totais_taxa_status_evolucao_e_fontes():
     assert "01/10/2026" in textos                               # última atualização = data mais recente das séries
     assert "Meta Selic e IPCA acumulado em 12 meses" in html and "serie-ipca" in html and "serie-selic" in html
     assert "Fontes e períodos" in textos and "01/01/2021" in textos
-    assert sum(1 for t, a in v.tags if t == "svg" and a.get("role") == "img") == 3
+    assert sum(1 for t, a in v.tags if t == "svg" and a.get("role") == "img") == 4
 
 
 def test_status_com_falha_aparece_em_destaque():
@@ -212,3 +212,44 @@ def test_grafico_de_linhas_interrompe_onde_falta_valor():
     svg = grafico_linhas(meses, [("x", "serie-ipca", [1.0, 2.0, None, 3.0, 4.0])], "t")
     assert svg.count("<polyline") == 2                          # dois trechos: antes e depois do buraco
     assert "insuficientes" in grafico_linhas(meses[:1], [("x", "c", [1.0])], "t")
+
+
+def test_mes_em_andamento_mostra_ultima_cotacao_e_nao_fechamento():
+    """Prioridade 1 da análise: no mês corrente, o valor é a última cotação (com a data), não o fechamento."""
+    parcial = {**dolar(date(2026, 12, 1), 5.4123, Decimal("-1.20")), "mes_completo": False,
+               "ultima_cotacao_em": date(2026, 12, 9)}
+    fechado = {**dolar(date(2026, 11, 1), 5.4780), "mes_completo": True, "ultima_cotacao_em": date(2026, 11, 30)}
+    html = gerar_html([fechado, parcial], [], [], META)
+    textos = " ".join(analisar(html).texto)
+    assert "Dólar · última cotação em 09/12" in textos and "variação no mês até 09/12: -1,20%" in textos
+    assert "parcial até 09/12" in textos                       # a linha da tabela também avisa
+    assert "fechamento de 12/26" not in textos
+    assert 'class="ponto fim parcial"' in html                  # ponto vazado no gráfico
+    so_fechado = gerar_html([dolar(date(2026, 10, 1), 5.3), fechado], [], [], META)
+    assert "Dólar · fechamento de 11/26" in so_fechado and "parcial até" not in so_fechado
+
+
+def test_revisao_rejeitada_aparece_sinalizada():
+    """Prioridade 2 da análise: quem usa o valor vê que a revisão mais nova foi rejeitada."""
+    revisao = {"serie_codigo": 1, "data_ref": date(2026, 12, 1), "valor_em_uso": Decimal("5.40"),
+               "valor_rejeitado": "5,4x", "regra_violada": "R2", "motivo_rejeicao": "valor não numérico"}
+    com = gerar_html([], [], [], META, revisoes=[revisao])
+    textos = " ".join(analisar(com).texto)
+    assert "Revisão mais recente rejeitada em 1 data(s)" in textos and "5,4000" in textos and "5,4x" in textos
+    sem = gerar_html([], [], [], META, revisoes=[])
+    assert "Nenhuma revisão recente foi rejeitada" in sem
+    assert "Revisão mais recente" not in gerar_html([], [], [], META)   # tabela não informada: não afirma nada
+
+
+def test_grafico_de_juro_real_separa_quem_ganhou_e_quem_perdeu():
+    svg = grafico_juro_real([{"ano": 2021, "juro": -5.04, "completo": True},
+                             {"ano": 2026, "juro": 7.49, "completo": False}], "t")
+    assert svg.count('class="barra-perdeu"') == 1 and svg.count('class="barra-ganhou parcial"') == 1
+    assert "-5,04%" in svg and "+7,49%" in svg and "2026*" in svg
+    assert "Sem dados" in grafico_juro_real([], "t")
+
+
+def test_frase_resposta_resume_os_anos():
+    html = gerar_html([], [juro(2021, 10.06, 4.51), juro(2022, 5.78, 12.54), juro(2026, 4.10, 11.89, completo=False, meses=10)],
+                      [], META)
+    assert "A Selic <strong>perdeu</strong> da inflação em 2021 e <strong>ganhou</strong> em 2022 e 2026 (parcial)." in html

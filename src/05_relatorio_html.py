@@ -46,6 +46,7 @@ execucao = linhas(f"""
     SELECT tarefa, status, inicio, duracao_s, registros_lidos, registros_gravados, registros_rejeitados
     FROM `{catalogo}`.silver.pipeline_execucoes WHERE job_run_id = '{job_run_id}'
 """) if job_run_id.isdigit() else []
+revisoes = linhas(f"SELECT * FROM `{catalogo}`.silver.sgs_revisoes_rejeitadas")
 fontes = linhas(f"""
     SELECT serie_codigo, first(serie_nome) AS serie_nome, min(data_ref) AS de, max(data_ref) AS ate, count(*) AS linhas
     FROM `{catalogo}`.silver.sgs_valores GROUP BY serie_codigo
@@ -57,7 +58,7 @@ if not dolar or not juro or not mensal:
 # COMMAND ----------
 
 html = gerar_html(dolar, juro, qualidade, {"catalogo": catalogo, "gerado_em": agora_utc(), "job_run_id": job_run_id},
-                  mensal=mensal, metricas=metricas, execucao=execucao, fontes=fontes)
+                  mensal=mensal, metricas=metricas, execucao=execucao, fontes=fontes, revisoes=revisoes)
 
 pasta = f"/Volumes/{catalogo}/gold/relatorios"
 os.makedirs(pasta, exist_ok=True)

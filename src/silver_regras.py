@@ -147,3 +147,45 @@ WHEN MATCHED AND (alvo.hash_valor <> fonte.hash_valor OR alvo.dq_valor_plausivel
   THEN UPDATE SET *
 WHEN NOT MATCHED THEN INSERT *
 """
+
+
+# Revisão rejeitada: a API mandou, numa extração MAIS NOVA, um valor inválido para uma data que já tinha valor
+# válido. A Silver segue com o último valor válido (correto), mas quem usa esse número precisa saber que a revisão
+# mais recente foi rejeitada. A tabela é refeita a cada execução: quando chega uma versão válida mais nova, a data
+# some daqui (o indicador volta ao normal). R7 fica de fora (a linha nem é desta série) e data inválida (R1) não
+# tem a que data se referir.
+DDL_REVISOES_REJEITADAS = """
+CREATE TABLE IF NOT EXISTS {tabela} (
+  serie_codigo        INT       NOT NULL COMMENT 'Código da série no SGS',
+  data_ref            DATE      NOT NULL COMMENT 'Data do valor que teve a revisão rejeitada',
+  valor_em_uso        DECIMAL(18,6)      COMMENT 'Último valor válido, o que está na Silver e na Gold',
+  extracao_em_uso     TIMESTAMP          COMMENT 'Extração de onde veio o valor em uso',
+  valor_rejeitado     STRING             COMMENT 'Valor da revisão mais recente, como veio da API',
+  regra_violada       STRING             COMMENT 'Regra que rejeitou a revisão',
+  motivo_rejeicao     STRING             COMMENT 'Motivo legível da rejeição',
+  extracao_rejeitada  TIMESTAMP          COMMENT 'Extração da revisão rejeitada (mais nova que a do valor em uso)',
+  arquivo_rejeitado   STRING             COMMENT 'Arquivo da landing com a revisão rejeitada'
+)
+USING DELTA
+COMMENT '{comentario}'
+"""
+COMENTARIO_REVISOES_REJEITADAS = (
+    "Datas cuja revisão mais recente da API foi rejeitada: a Silver segue com o último valor válido. "
+    "Refeita a cada execução; vazia quando nenhuma revisão recente foi rejeitada."
+)
+
+SELECT_REVISOES_REJEITADAS = """
+WITH ultima_rejeicao AS (
+  SELECT serie_codigo, data_ref, max(_extracao_ts) AS extracao_rejeitada,
+         max_by(struct(valor_original, regra_violada, motivo_rejeicao, _arquivo_origem), _extracao_ts) AS r
+  FROM {rejeitadas}
+  WHERE data_ref IS NOT NULL AND regra_violada <> 'R7'
+  GROUP BY serie_codigo, data_ref
+)
+SELECT e.serie_codigo, e.data_ref, e.valor AS valor_em_uso, e._extracao_ts AS extracao_em_uso,
+       u.r.valor_original AS valor_rejeitado, u.r.regra_violada AS regra_violada,
+       u.r.motivo_rejeicao AS motivo_rejeicao, u.extracao_rejeitada, u.r._arquivo_origem AS arquivo_rejeitado
+FROM {escolhidas} e
+JOIN ultima_rejeicao u ON u.serie_codigo = e.serie_codigo AND u.data_ref = e.data_ref
+WHERE u.extracao_rejeitada > e._extracao_ts
+"""

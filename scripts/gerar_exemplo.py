@@ -31,6 +31,8 @@ def dados_ficticios() -> tuple[list[dict], list[dict], list[dict], dict]:
             "mes": mes, "n_cotacoes": azar.randint(19, 22), "media": media, "minimo": min(fechamento, anterior) - 0.05,
             "maximo": max(fechamento, anterior) + 0.05, "fechamento": fechamento,
             "variacao_pct_fechamento_mes": None if i == 0 else round((fechamento / anterior - 1) * 100, 2),
+            # O último mês do exemplo está em andamento: mostra como o relatório trata o mês parcial.
+            "ultima_cotacao_em": date(mes.year, mes.month, 9 if i == 35 else 28), "mes_completo": i != 35,
         })
     juro = []
     for ano, meses in ((2023, 12), (2024, 12), (2025, 12), (2026, 10)):
@@ -57,7 +59,8 @@ def dados_ficticios() -> tuple[list[dict], list[dict], list[dict], dict]:
         mes = date(2023 + i // 12, i % 12 + 1, 1)
         mensal.append({"mes": mes, "ipca_mensal_pct": round(azar.uniform(0.1, 0.6), 2),
                        "ipca_12m_pct": None if i < 11 else round(azar.uniform(3.8, 5.2), 2),
-                       "selic_meta_fim_mes_pct": round(13.75 - i * 0.1, 2)})
+                       "selic_meta_fim_mes_pct": round(13.75 - i * 0.1, 2),
+                       "selic_meta_referencia": date(mes.year, mes.month, 9 if i == 35 else 28)})
     metricas = [{"serie_codigo": s, "avaliados": n, "aprovados": n - r, "rejeitados": r, "marcados_implausiveis": 0,
                  "taxa_aprovacao_pct": round((n - r) / n * 100, 2)} for s, n, r in ((1, 750, 2), (432, 1095, 0), (433, 36, 1))]
     execucao = [{"tarefa": t, "status": "SUCESSO", "inicio": datetime(2026, 12, 8, 9, i), "duracao_s": 15.0 + i,
@@ -66,7 +69,10 @@ def dados_ficticios() -> tuple[list[dict], list[dict], list[dict], dict]:
     fontes = [{"serie_codigo": 1, "serie_nome": "dolar_venda", "de": date(2023, 1, 2), "ate": date(2025, 12, 30), "linhas": 750},
               {"serie_codigo": 432, "serie_nome": "selic_meta", "de": date(2023, 1, 1), "ate": date(2025, 12, 31), "linhas": 1095},
               {"serie_codigo": 433, "serie_nome": "ipca_mensal", "de": date(2023, 1, 1), "ate": date(2025, 12, 1), "linhas": 36}]
-    return dolar, juro, qualidade, {"mensal": mensal, "metricas": metricas, "execucao": execucao, "fontes": fontes}
+    revisoes = [{"serie_codigo": 1, "data_ref": date(2025, 11, 14), "valor_em_uso": 5.3121, "valor_rejeitado": "5,31x",
+                 "regra_violada": "R2", "motivo_rejeicao": "valor não numérico"}]
+    return dolar, juro, qualidade, {"mensal": mensal, "metricas": metricas, "execucao": execucao, "fontes": fontes,
+                                    "revisoes": revisoes}
 
 
 def gerar() -> str:
