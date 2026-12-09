@@ -497,3 +497,15 @@ A execução final levou 7 min 51 s, mais que as outras (3 min 35 s a 3 min 42 s
 ficou em três tarefas que nas outras execuções levam cerca de 20 s: `extracao_selic_meta` (310,5 s),
 `bronze_dolar_venda` (307,1 s) e `bronze_ipca_mensal` (307,0 s). O código dessas tarefas não mudou na revisão:
 é a mesma lentidão pontual do serverless do Free Edition vista na seção 8.6.
+
+### 9.7 Vínculo do workspace com o GitHub (Git Folder)
+
+Criado um Git Folder no workspace apontando para este repositório (Databricks CLI, `repos create`):
+
+```
+> databricks repos create https://github.com/ivanostorari/projeto_pleno_01.git gitHub --path /Workspace/Users/<seu-email>/projeto_pleno_01
+id 140661985814760 · branch main · head 8572c46 · https://github.com/ivanostorari/projeto_pleno_01.git
+```
+
+O commit do Git Folder (`8572c46`) é o mesmo do `main` no GitHub. O Job continua sendo publicado pelo bundle
+(`databricks bundle deploy`); o Git Folder mostra no workspace qual versão do repositório está ligada.
