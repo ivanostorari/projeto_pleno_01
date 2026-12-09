@@ -70,12 +70,16 @@ def test_series_do_job_e_da_silver_sao_as_mesmas():
     assert padrao == no_job
 
 
-def test_silver_tem_contrato_comentarios_e_tres_regras_de_dq():
+def test_silver_tem_contrato_comentarios_regras_de_dq_rejeitados_e_metricas():
     silver = (RAIZ / "src" / "03_silver.py").read_text(encoding="utf-8")
+    regras = (RAIZ / "src" / "silver_regras.py").read_text(encoding="utf-8")
     assert "CREATE TABLE IF NOT EXISTS {SILVER}" in silver and "COMMENT" in silver
     assert "MERGE INTO" in silver
     for regra in ("R1 chave sem nulo", "R4 valor no intervalo plausível", "R5 chave sem repetição"):
-        assert regra in silver
+        assert regra in regras
+    for tabela in ("silver.sgs_rejeitados", "silver.dq_metricas", "silver.dq_resultados"):
+        assert tabela in silver
+    assert "datetime.now()" not in silver          # um relógio só (current_timestamp do Spark) por execução
 
 
 def test_gold_tem_duas_tabelas_com_create_e_comment_em_sql():

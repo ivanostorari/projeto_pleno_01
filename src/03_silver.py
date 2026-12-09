@@ -6,9 +6,22 @@
 # MAGIC **hash do valor** (`hash_valor`). O `MERGE` só atualiza quando o valor mudou, então rodar de novo mexe em 0 linhas.
 # MAGIC
 # MAGIC **Escopo:** entram as séries listadas em `series`, no período extraído para a landing.
-# MAGIC Linhas sem data válida, sem valor numérico ou com data no futuro **saem** da Silver e vão para
-# MAGIC `silver.sgs_rejeitados` com o valor original, a regra violada e o motivo (nada é descartado em silêncio);
-# MAGIC valor fora do intervalo plausível **fica, com marca**; chave repetida depois da deduplicação **derruba o Job**.
+# MAGIC
+# MAGIC | Regra | Verifica | Decisão |
+# MAGIC |---|---|---|
+# MAGIC | R7 | código da série na pasta da landing = série da tabela | **sai** (rejeitada) |
+# MAGIC | R1 | data válida (dd/mm/aaaa) | **sai** |
+# MAGIC | R6 | valor presente (não nulo nem vazio) | **sai** |
+# MAGIC | R2 | valor numérico | **sai** |
+# MAGIC | R3 | data não está no futuro | **sai** |
+# MAGIC | R8 | mesma data com valores diferentes na mesma extração | **saem** todas as cópias (ambíguo) |
+# MAGIC | R9 | cópia exata da mesma data na mesma extração | uma fica, as outras **saem** |
+# MAGIC | R4 | valor no intervalo plausível da série (justificado em `silver_regras.PLAUSIVEL`) | **fica, com marca** |
+# MAGIC | R5 | chave sem repetição depois da deduplicação | **derruba o Job** |
+# MAGIC
+# MAGIC Toda linha que sai vai para `silver.sgs_rejeitados` com o valor original, a regra e o motivo (nada é
+# MAGIC descartado em silêncio). Por execução e série, `silver.dq_metricas` guarda avaliados, aprovados, rejeitados e
+# MAGIC taxa de aprovação.
 
 # COMMAND ----------
 
@@ -18,7 +31,6 @@ dbutils.widgets.text("series", "1:dolar_venda,432:selic_meta,433:ipca_mensal")
 # COMMAND ----------
 
 import uuid
-from datetime import datetime
 
 from pyspark.sql import Window
 from pyspark.sql import functions as F
@@ -26,27 +38,33 @@ from sgs_sql import EXPR_DATA, EXPR_VALOR
 from sgs_utils import interpretar_series
 from silver_regras import (
     COMENTARIO_REJEITADOS,
+    DDL_METRICAS,
     DDL_REJEITADOS,
     EXPR_MOTIVO,
     EXPR_REGRA_VIOLADA,
     MERGE_REJEITADOS,
+    PLAUSIVEL,
+    REGRA_CHAVE_UNICA,
+    REGRA_PLAUSIVEL,
+    REGRAS_DE_REJEICAO,
+    com_colunas_de_apoio,
+    taxa_aprovacao,
 )
 
 catalogo = dbutils.widgets.get("catalogo")
 series = interpretar_series(dbutils.widgets.get("series"))
 run_id = str(uuid.uuid4())
+# Um relógio só para a execução inteira: dq_resultados, dq_metricas e sgs_rejeitados gravam o mesmo instante.
+agora = spark.sql("SELECT current_timestamp() AS t").first()["t"]
 
 SILVER = f"`{catalogo}`.silver.sgs_valores"
 DQ = f"`{catalogo}`.silver.dq_resultados"
 REJEITADOS = f"`{catalogo}`.silver.sgs_rejeitados"
+METRICAS = f"`{catalogo}`.silver.dq_metricas"
 
-# Intervalos plausíveis por série. OLHE O DADO ANTES DE FIXAR (célula de perfil abaixo):
-# são limites largos, para pegar só o que é impossível (ex.: dólar a R$ 0 ou Selic de 900% a.a.).
-PLAUSIVEL = {
-    1: (0.5, 20.0),     # dólar venda (R$ por US$)
-    432: (0.0, 50.0),   # meta Selic (% a.a.)
-    433: (-5.0, 10.0),  # IPCA mensal (%)
-}
+# Intervalos plausíveis por série, com a justificativa de cada um: silver_regras.PLAUSIVEL.
+for cod, (lo, hi, porque) in sorted(PLAUSIVEL.items()):
+    print(f"Série {cod}: plausível de {lo} a {hi} · {porque}")
 
 # Toda série pedida precisa ter intervalo plausível definido (senão a regra R4 não tem como medir).
 sem_limite = sorted(set(series) - set(PLAUSIVEL))
@@ -83,6 +101,7 @@ CREATE TABLE IF NOT EXISTS {DQ} (
 ) USING DELTA COMMENT 'Resultado de cada regra de data quality da Silver, por execução'
 """)
 spark.sql(DDL_REJEITADOS.format(tabela=REJEITADOS, comentario=COMENTARIO_REJEITADOS))
+spark.sql(DDL_METRICAS.format(tabela=METRICAS))
 
 # COMMAND ----------
 
@@ -107,6 +126,8 @@ bruto = None
 for cod, nom in series.items():
     parte = tipada(cod, nom)
     bruto = parte if bruto is None else bruto.unionByName(parte)
+# Colunas de apoio das regras R7 (série do arquivo), R8 e R9 (mesma data repetida na mesma extração).
+bruto = com_colunas_de_apoio(bruto).cache()
 
 n_bronze = bruto.count()
 print(f"Bronze: {n_bronze} linhas em {len(series)} série(s)")
@@ -134,7 +155,6 @@ def medir(df, regra: str, condicao_violacao, decisao: str) -> int:
     """Conta violações por série, mostra e registra em silver.dq_resultados. Devolve o total."""
     por_serie = df.filter(condicao_violacao).groupBy("serie_codigo").count().collect()
     contagem = {r["serie_codigo"]: r["count"] for r in por_serie}
-    agora = datetime.now()
     linhas = [(run_id, agora, regra, cod, int(contagem.get(cod, 0)), decisao) for cod in series]
     spark.createDataFrame(
         linhas,
@@ -144,20 +164,20 @@ def medir(df, regra: str, condicao_violacao, decisao: str) -> int:
     print(f"{regra}: {total} linha(s) violam -> {decisao}")
     return total
 
-limites = F.create_map(*[x for cod, (lo, hi) in PLAUSIVEL.items() for x in (F.lit(cod), F.array(F.lit(lo), F.lit(hi)))])
+limites = F.create_map(
+    *[x for cod, (lo, hi, _) in PLAUSIVEL.items() for x in (F.lit(cod), F.array(F.lit(lo), F.lit(hi)))]
+)
 intervalo = limites[F.col("serie_codigo")]
 fora_do_intervalo = F.col("valor").isNotNull() & (
     (F.col("valor") < intervalo[0]) | (F.col("valor") > intervalo[1])
 )
 
-# R1: chave sem nulo (data inválida ou ausente)
-r1 = medir(bruto, "R1 chave sem nulo: data_ref válida", F.col("data_ref").isNull(), "saem da Silver")
-# R2: valor numérico
-r2 = medir(bruto, "R2 valor numérico", F.col("valor").isNull(), "saem da Silver")
-# R3: data não está no futuro
-r3 = medir(bruto, "R3 data_ref não está no futuro", F.col("data_ref") > F.current_date(), "saem da Silver")
-# R4: valor dentro do intervalo plausível
-r4 = medir(bruto, "R4 valor no intervalo plausível", fora_do_intervalo, "ficam com marca dq_valor_plausivel = false")
+# Regras de rejeição (R7, R1, R6, R2, R3, R8, R9): cada uma é medida sozinha, então uma linha pode aparecer
+# em mais de uma contagem. Na rejeição, a linha recebe só a PRIMEIRA regra que viola (ordem da lista).
+for _, nome_regra, condicao, _ in REGRAS_DE_REJEICAO:
+    medir(bruto, nome_regra, F.expr(f"coalesce({condicao}, false)"), "saem da Silver e vão para silver.sgs_rejeitados")
+# R4: valor dentro do intervalo plausível (não rejeita: marca)
+r4 = medir(bruto, REGRA_PLAUSIVEL, fora_do_intervalo, "ficam com marca dq_valor_plausivel = false")
 
 # COMMAND ----------
 
@@ -199,7 +219,7 @@ print(f"  = {n_dedup} linhas candidatas à Silver")
 # R5: chave sem repetição (depois da deduplicação isso não pode acontecer: se acontecer, o Job falha)
 duplicadas = staging.groupBy("serie_codigo", "data_ref").count().filter("count > 1").count()
 spark.createDataFrame(
-    [(run_id, datetime.now(), "R5 chave sem repetição", 0, duplicadas, "o Job falha")],
+    [(run_id, agora, REGRA_CHAVE_UNICA, 0, duplicadas, "o Job falha")],
     "run_id string, executado_em timestamp, regra string, serie_codigo int, linhas_violadoras bigint, decisao string",
 ).write.mode("append").saveAsTable(DQ)
 if duplicadas:
@@ -223,7 +243,7 @@ fonte_rejeitados = rejeitadas.select(
     "motivo_rejeicao",
     F.col("_arquivo_origem").alias("arquivo_origem"),
     F.lit(run_id).alias("run_id"),
-    F.current_timestamp().alias("data_processamento"),
+    F.lit(agora).cast("timestamp").alias("data_processamento"),
 ).dropDuplicates(["serie_codigo", "arquivo_origem", "data_ref", "valor_original", "regra_violada"])
 fonte_rejeitados.createOrReplaceTempView("sgs_rejeitados_fonte")
 res_rej = spark.sql(MERGE_REJEITADOS.format(tabela=REJEITADOS, fonte="sgs_rejeitados_fonte")).collect()[0]
@@ -241,6 +261,39 @@ if nao_gravadas:
     raise ValueError(f"{nao_gravadas} rejeição(ões) desta execução não estão em {REJEITADOS}")
 print(f"Rejeitados: {n_rejeitadas} linha(s) nesta execução · {res_rej['num_inserted_rows']} nova(s) em {REJEITADOS}")
 display(rejeitadas.groupBy("serie_codigo", "regra_violada", "motivo_rejeicao").count().orderBy("serie_codigo"))
+
+# COMMAND ----------
+
+# MAGIC %md ## Métricas da execução: avaliados, aprovados, rejeitados e taxa de aprovação
+# MAGIC `taxa_aprovacao_pct = aprovados / avaliados × 100`. Aprovada = passou em todas as regras de rejeição
+# MAGIC (inclusive as linhas de extrações antigas, que depois perdem o desempate para a mais recente).
+
+# COMMAND ----------
+
+def contar_por_serie(df) -> dict[int, int]:
+    return {r["serie_codigo"]: int(r["count"]) for r in df.groupBy("serie_codigo").count().collect()}
+
+avaliados_s = contar_por_serie(bruto)
+rejeitados_s = contar_por_serie(rejeitadas)
+marcados_s = contar_por_serie(validas.filter(fora_do_intervalo))
+metricas = []
+for cod in series:
+    avaliados = avaliados_s.get(cod, 0)
+    rejeitados = rejeitados_s.get(cod, 0)
+    aprovados = avaliados - rejeitados
+    taxa = taxa_aprovacao(aprovados, avaliados)
+    metricas.append((run_id, agora, cod, avaliados, aprovados, rejeitados, marcados_s.get(cod, 0),
+                     None if taxa is None else f"{taxa:.2f}"))
+    print(f"Série {cod}: {avaliados} avaliadas · {aprovados} aprovadas · {rejeitados} rejeitadas · "
+          f"taxa de aprovação {'—' if taxa is None else f'{taxa:.2f}%'}")
+(
+    spark.createDataFrame(metricas, "run_id string, executado_em timestamp, serie_codigo int, avaliados bigint, "
+                                    "aprovados bigint, rejeitados bigint, marcados_implausiveis bigint, taxa string")
+    .withColumn("taxa_aprovacao_pct", F.col("taxa").cast("decimal(5,2)")).drop("taxa")
+    .write.mode("append").saveAsTable(METRICAS)
+)
+if sum(m[3] for m in metricas) != n_bronze or sum(m[5] for m in metricas) != n_rejeitadas:
+    raise ValueError("As métricas de qualidade não batem com as contagens da Bronze e dos rejeitados")
 
 # COMMAND ----------
 

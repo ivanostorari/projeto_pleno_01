@@ -154,11 +154,14 @@ def test_gold_ano_parcial_compara_selic_e_ipca_nos_mesmos_meses(spark):
 
 def classificar(spark, linhas):
     """Aplica as mesmas expressões do notebook da Silver (tipagem + regra violada + motivo)."""
-    from silver_regras import EXPR_MOTIVO, EXPR_REGRA_VIOLADA
-    return (
+    from silver_regras import EXPR_MOTIVO, EXPR_REGRA_VIOLADA, com_colunas_de_apoio
+    base = (
         spark.createDataFrame(linhas, "serie_codigo int, data string, valor string, _arquivo_origem string")
         .selectExpr("serie_codigo", "data AS data_original", "valor AS valor_original", "_arquivo_origem",
                     f"{EXPR_DATA} AS data_ref", f"{EXPR_VALOR} AS valor")
+    )
+    return (
+        com_colunas_de_apoio(base)
         .selectExpr("*", f"{EXPR_REGRA_VIOLADA} AS regra_violada")
         .selectExpr("*", f"{EXPR_MOTIVO} AS motivo_rejeicao")
     )
@@ -179,7 +182,56 @@ def test_rejeicao_guarda_valor_original_regra_e_motivo(spark):
     assert r[("01/01/2024", "0.42")].regra_violada is None
     assert r[("31/02/2024", "0.42")].regra_violada == "R1"
     assert r[("01/02/2024", "abc")].regra_violada == "R2"
-    assert r[("01/02/2024", "abc")].motivo_rejeicao == "valor ausente ou não numérico"
+    assert r[("01/02/2024", "abc")].motivo_rejeicao == "valor não numérico"
     assert r[("01/01/2999", "0.42")].regra_violada == "R3"
     assert r[(None, "xyz")].regra_violada == "R1"
     assert all(x.motivo_rejeicao for x in df.collect() if x.regra_violada)
+
+
+def regras(spark, linhas):
+    from silver_regras import EXPR_MOTIVO, EXPR_REGRA_VIOLADA, com_colunas_de_apoio
+    base = (
+        spark.createDataFrame(linhas, "serie_codigo int, data string, valor string, _arquivo_origem string")
+        .selectExpr("serie_codigo", "data AS data_original", "valor AS valor_original", "_arquivo_origem",
+                    f"{EXPR_DATA} AS data_ref", f"{EXPR_VALOR} AS valor")
+    )
+    return (com_colunas_de_apoio(base).selectExpr("*", f"{EXPR_REGRA_VIOLADA} AS regra_violada")
+            .selectExpr("*", f"{EXPR_MOTIVO} AS motivo_rejeicao").collect())
+
+
+def test_valor_vazio_e_nulo_saem_por_r6_e_nao_por_r2(spark):
+    r = {x.data_original: x.regra_violada for x in regras(spark, [
+        (433, "01/01/2024", "", ARQ), (433, "01/02/2024", "  ", ARQ), (433, "01/03/2024", None, ARQ),
+        (433, "01/04/2024", "1,5", ARQ),   # vírgula decimal: tem valor, mas não é numérico -> R2
+    ])}
+    assert r == {"01/01/2024": "R6", "01/02/2024": "R6", "01/03/2024": "R6", "01/04/2024": "R2"}
+
+
+def test_linha_de_outra_serie_no_arquivo_sai_por_r7(spark):
+    outro = "/Volumes/c/bronze/landing/sgs/serie=1/extracao=20260101T000000Z.jsonl"
+    sem_pasta = "/tmp/arquivo.jsonl"
+    r = [x.regra_violada for x in regras(spark, [
+        (433, "01/01/2024", "0.4", outro), (433, "01/02/2024", "0.4", sem_pasta), (433, "01/03/2024", "0.4", ARQ)])]
+    assert sorted(r, key=str) == [None, "R7", "R7"]
+
+
+def test_data_repetida_na_mesma_extracao(spark):
+    """Cópia exata: uma entra (R9 nas outras). Valores diferentes para a mesma data: nenhuma entra (R8)."""
+    linhas = regras(spark, [
+        (433, "01/01/2024", "0.40", ARQ), (433, "01/01/2024", "0.40", ARQ), (433, "01/01/2024", "0.40", ARQ),
+        (433, "01/02/2024", "0.50", ARQ), (433, "01/02/2024", "0.90", ARQ),
+        (433, "01/03/2024", "0.30", ARQ), (433, "01/03/2024", None, ARQ),        # a sem valor sai por R6, a boa fica
+    ])
+    jan = sorted([x.regra_violada for x in linhas if x.data_original == "01/01/2024"], key=str)
+    fev = [x.regra_violada for x in linhas if x.data_original == "01/02/2024"]
+    mar = {x.valor_original: x.regra_violada for x in linhas if x.data_original == "01/03/2024"}
+    assert jan == [None, "R9", "R9"]
+    assert fev == ["R8", "R8"]
+    assert mar == {"0.30": None, None: "R6"}
+
+
+def test_mesma_data_em_extracoes_diferentes_nao_e_rejeicao(spark):
+    """Duas extrações da mesma data são versões (o desempate pela hora da extração resolve), não erro."""
+    outra = ARQ.replace("20260101T000000Z", "20260102T000000Z")
+    r = [x.regra_violada for x in regras(spark, [(433, "01/01/2024", "0.4", ARQ), (433, "01/01/2024", "0.5", outra)])]
+    assert r == [None, None]
