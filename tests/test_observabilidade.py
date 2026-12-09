@@ -12,14 +12,16 @@ from observabilidade import (
     tarefas_com_problema,
 )
 
+TOKEN_FALSO = "dapi" + "0" * 24          # montado em tempo de execução: nenhum scanner confunde com token real
+
 
 def test_mensagem_de_erro_sem_segredo_nem_email_e_curta():
-    texto = ("Falhou para fulano@empresa.com em /Users/fulano@empresa.com/.bundle com token dapi0123456789abcdef0123 "
+    texto = (f"Falhou para fulano@empresa.com em /Users/fulano@empresa.com/.bundle com token {TOKEN_FALSO} "
              "e password=abc123")
     limpo = mensagem_segura(texto)
-    assert "fulano" not in limpo and "dapi0123" not in limpo and "abc123" not in limpo
+    assert "fulano" not in limpo and TOKEN_FALSO not in limpo and "abc123" not in limpo
     assert "<email>" in limpo and "/Users/<usuario>" in limpo
-    assert mensagem_segura("chave dapi0123456789abcdef0123 vazou") == "chave <token> vazou"
+    assert mensagem_segura(f"chave {TOKEN_FALSO} vazou") == "chave <token> vazou"
     assert len(mensagem_segura("x" * 2000)) == 500
     assert mensagem_segura(None) is None and mensagem_segura("") is None
 

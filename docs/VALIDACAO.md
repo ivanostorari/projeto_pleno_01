@@ -5,7 +5,7 @@
 
 - **Data da execução:** 09/12/2026
 - **Workspace:** Databricks Free Edition (compute serverless)
-- **Job:** `[dev programadordev41] sgs_lakehouse` (job_id `520076079106532`)
+- **Job:** `[dev <usuário>] sgs_lakehouse` (job_id `520076079106532`)
 - **1ª execução:** `run_id = 826305854092693` · duração 2 min 29 s · tarefas 10/10 com sucesso
 - **2ª execução (idempotência):** `run_id = 417422651543487` · duração 1 min 57 s · tarefas 10/10 com sucesso
 
@@ -130,20 +130,20 @@ Databricks CLI v1.30.0, perfil `dev` autenticado pelo navegador (`databricks aut
 Name: lakehouse_sgs
 Target: dev
 Workspace:
-  User: programadordev41@gmail.com
-  Path: /Workspace/Users/programadordev41@gmail.com/.bundle/lakehouse_sgs/dev
+  User: <seu-email>
+  Path: /Workspace/Users/<seu-email>/.bundle/lakehouse_sgs/dev
 
 Validation OK!
 
 > databricks bundle deploy -p dev
-Uploading bundle files to /Workspace/Users/programadordev41@gmail.com/.bundle/lakehouse_sgs/dev/files...
+Uploading bundle files to /Workspace/Users/<seu-email>/.bundle/lakehouse_sgs/dev/files...
 Created jobs.sgs_lakehouse
 Resources: 1 created, 0 changed, 0 deleted, 0 unchanged
 
 > databricks bundle run sgs_lakehouse -p dev
-2026-12-09 11:49:50 "[dev programadordev41] sgs_lakehouse" QUEUED
-2026-12-09 11:49:54 "[dev programadordev41] sgs_lakehouse" RUNNING
-2026-12-09 11:52:27 "[dev programadordev41] sgs_lakehouse" TERMINATED SUCCESS
+2026-12-09 11:49:50 "[dev <usuário>] sgs_lakehouse" QUEUED
+2026-12-09 11:49:54 "[dev <usuário>] sgs_lakehouse" RUNNING
+2026-12-09 11:52:27 "[dev <usuário>] sgs_lakehouse" TERMINATED SUCCESS
 ```
 
 ## 6. Resposta à pergunta de negócio

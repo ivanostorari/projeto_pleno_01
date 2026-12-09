@@ -135,3 +135,18 @@ def test_toda_tarefa_registra_a_execucao_e_a_auditoria_roda_sempre_no_fim():
 def test_extracao_registra_falha_da_api_antes_de_parar():
     extracao = (RAIZ / "src" / "01_extracao_landing.py").read_text(encoding="utf-8")
     assert "except ErroSGS" in extracao and '"FALHA"' in extracao and "raise\n" in extracao
+
+
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z.]{2,}")
+HOST_WORKSPACE = re.compile(r"(dbc-[0-9a-f]{8}-[0-9a-f]{4}|adb-\d{6,})\.", re.I)
+EMAILS_FICTICIOS = {"fulano@empresa.com"}          # usados de propósito no teste da limpeza de mensagens
+
+
+def test_nenhum_arquivo_publica_email_ou_endereco_do_workspace():
+    for arquivo in RAIZ.rglob("*"):
+        texto = arquivo.suffix in {".py", ".yml", ".md", ".toml", ".txt", ".html", ".json"}
+        fora = PASTAS_FORA_DO_PROJETO.intersection(arquivo.relative_to(RAIZ).parts) or ".databricks" in arquivo.parts
+        if arquivo.is_file() and texto and not fora:
+            conteudo = arquivo.read_text(encoding="utf-8")
+            assert set(EMAIL.findall(conteudo)) <= EMAILS_FICTICIOS, arquivo
+            assert not HOST_WORKSPACE.search(conteudo), arquivo
