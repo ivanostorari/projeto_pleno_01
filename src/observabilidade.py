@@ -99,24 +99,49 @@ def _ms_para_datetime(ms: int | None) -> datetime | None:
     return datetime.fromtimestamp(ms / 1000, UTC).replace(tzinfo=None) if ms else None
 
 
+def ultimas_tentativas(tarefas_api: list[dict]) -> list[dict]:
+    """Uma entrada por tarefa: a ÚLTIMA tentativa (maior attempt_number), que é o resultado que vale.
+
+    O Databricks pode repetir uma tarefa que falhou (no serverless, mesmo sem retentativa no YAML); a API devolve
+    uma entrada por tentativa. Acrescenta 'tentativas' e usa o início da primeira tentativa, para a duração
+    contar o tempo total gasto com a tarefa.
+    """
+    por_tarefa: dict[str, list[dict]] = {}
+    for t in tarefas_api:
+        por_tarefa.setdefault(t["task_key"], []).append(t)
+    resultado = []
+    for todas in por_tarefa.values():
+        ultima = max(todas, key=lambda t: t.get("attempt_number") or 0)
+        inicios = [t["start_time"] for t in todas if t.get("start_time")]
+        resultado.append({**ultima, "tentativas": len(todas), "start_time": min(inicios) if inicios else None})
+    return resultado
+
+
 def linhas_da_auditoria(job_run_id: str, tarefas_api: list[dict], ja_registradas: set[str],
                         propria: str) -> list[tuple]:
     """Linhas para as tarefas do Job que não se registraram sozinhas (falharam, foram canceladas ou puladas).
 
-    tarefas_api: [{'task_key', 'result_state', 'state_message', 'start_time', 'end_time'}] (tempos em ms).
+    tarefas_api: [{'task_key', 'result_state', 'state_message', 'start_time', 'end_time', 'attempt_number'}]
+    (tempos em ms). Uma linha por tarefa, com o resultado da última tentativa.
     """
     novas = []
-    for t in tarefas_api:
+    for t in ultimas_tentativas(tarefas_api):
         if t["task_key"] == propria or t["task_key"] in ja_registradas:
             continue
+        erro = t.get("state_message")
+        if t["tentativas"] > 1:
+            erro = f"{t['tentativas']} tentativas; a última: {erro or 'sem mensagem'}"
         novas.append(linha(
             job_run_id, t["task_key"], _ms_para_datetime(t.get("start_time")), _ms_para_datetime(t.get("end_time")),
-            status_da_api(t.get("result_state")), erro=t.get("state_message"), registrado_por="auditoria",
+            status_da_api(t.get("result_state")), erro=erro, registrado_por="auditoria",
         ))
     return novas
 
 
 def tarefas_com_problema(tarefas_api: list[dict], propria: str) -> list[str]:
-    """task_key das tarefas que não terminaram com sucesso (a própria auditoria fica de fora)."""
-    return sorted(t["task_key"] for t in tarefas_api
+    """task_key das tarefas cuja ÚLTIMA tentativa não terminou com sucesso (a própria auditoria fica de fora).
+
+    Uma tarefa que falhou e deu certo na retentativa não é problema: o Job se recuperou.
+    """
+    return sorted(t["task_key"] for t in ultimas_tentativas(tarefas_api)
                   if t["task_key"] != propria and status_da_api(t.get("result_state")) != "SUCESSO")

@@ -5,6 +5,10 @@
 # MAGIC tarefa desta execução na API de Jobs e completa `silver.pipeline_execucoes` com as que não se registraram
 # MAGIC sozinhas (falharam, foram canceladas ou puladas), com a mensagem de erro. Se alguma tarefa não terminou com
 # MAGIC sucesso, esta tarefa também falha, para o Job não aparecer como sucesso.
+# MAGIC
+# MAGIC O Databricks pode repetir uma tarefa que falhou; vale o resultado da **última tentativa** de cada tarefa
+# MAGIC (falhou e deu certo na retentativa = sucesso). Esta tarefa tem `max_retries: 0` no YAML: quando ela falha é de
+# MAGIC propósito, e repeti-la só duplicaria a linha de falha.
 
 # COMMAND ----------
 
@@ -21,6 +25,7 @@ from observabilidade import (
     linhas_da_auditoria,
     registrar,
     tarefas_com_problema,
+    ultimas_tentativas,
 )
 
 catalogo = dbutils.widgets.get("catalogo")
@@ -55,7 +60,8 @@ tarefas_api = []
 for t in execucao.tasks or []:
     resultado, mensagem = estado(t)
     tarefas_api.append({"task_key": t.task_key, "result_state": resultado, "state_message": mensagem,
-                        "start_time": t.start_time, "end_time": t.end_time})
+                        "start_time": t.start_time, "end_time": t.end_time,
+                        "attempt_number": getattr(t, "attempt_number", None) or 0})
 
 ja_registradas = {r[0] for r in spark.sql(
     f"SELECT DISTINCT tarefa FROM {TABELA} WHERE job_run_id = '{job_run_id}'").collect()}
@@ -65,7 +71,8 @@ erro = f"tarefas sem sucesso: {', '.join(problemas)}" if problemas else None
 novas.append(linha(job_run_id, tarefa, t_inicio, agora_utc(), "FALHA" if problemas else "SUCESSO",
                    erro=erro, registrado_por="auditoria"))
 registrar(spark, catalogo, novas)
-print(f"{len(tarefas_api)} tarefa(s) na execução {job_run_id} · {len(novas) - 1} registrada(s) agora pela auditoria")
+print(f"{len(ultimas_tentativas(tarefas_api))} tarefa(s) ({len(tarefas_api)} tentativa(s)) na execução {job_run_id}"
+      f" · {len(novas) - 1} registrada(s) agora pela auditoria")
 
 # COMMAND ----------
 
