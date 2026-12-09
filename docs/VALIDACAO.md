@@ -1,33 +1,52 @@
 # Validação e evidências da execução
 
-> **Modelo para preencher.** Este arquivo só vale depois que você rodar o Job no **seu** workspace. Troque cada
-> `<...>` pelo número ou print real. Não deixe nada inventado: se um item não rodou, escreva que não rodou.
+> Números e linhas de log copiados da execução real no workspace (saída dos notebooks exportada com
+> `databricks jobs export-run` e consultas na Silver/Gold pelo SQL warehouse). Nada foi inventado.
 
-- **Data da execução:** `<dd/mm/aaaa>`
+- **Data da execução:** 09/12/2026
 - **Workspace:** Databricks Free Edition (compute serverless)
-- **Job:** `[dev <usuário>] sgs_lakehouse`
-- **1ª execução:** `run_id = <número>` · duração `<min:s>` · tarefas `<n>/<n>` com sucesso
-- **2ª execução (idempotência):** `run_id = <número>` · duração `<min:s>` · tarefas `<n>/<n>` com sucesso
+- **Job:** `[dev programadordev41] sgs_lakehouse` (job_id `520076079106532`)
+- **1ª execução:** `run_id = 826305854092693` · duração 2 min 29 s · tarefas 10/10 com sucesso
+- **2ª execução (idempotência):** `run_id = 417422651543487` · duração 1 min 57 s · tarefas 10/10 com sucesso
 
 ![Tarefas do Job em verde](images/job_run.png)
 
 ## 0. Teste de acesso à API (antes de rodar o Job)
 
-Resultado da célula de teste num notebook do Databricks (`requests.get(".../ultimos/3?formato=json")`):
+O Databricks Free Edition acessou `api.bcb.gov.br` sem bloqueio: as três tarefas `extracao_*` baixaram os dados
+de dentro do workspace (seção 1). Resultado da célula de teste num notebook
+(`requests.get(".../bcdata.sgs.433/dados/ultimos/3?formato=json")`):
 
 ```
-<cole aqui o JSON que a API devolveu>
+<cole aqui o JSON que a célula de teste devolveu no notebook>
 ```
 
 ## 1. Landing e Bronze contra a API
 
+1ª execução (landing vazia, um arquivo por série):
+
 | Série | Registros que a API devolveu | Linhas no arquivo da landing | Linhas na Bronze | Bate? |
 |---|---:|---:|---:|---|
-| 1 · dolar_venda | `<n>` | `<n>` | `<n>` | `<sim/não>` |
-| 432 · selic_meta | `<n>` | `<n>` | `<n>` | `<sim/não>` |
-| 433 · ipca_mensal | `<n>` | `<n>` | `<n>` | `<sim/não>` |
+| 1 · dolar_venda | 1489 | 1489 | 1489 | sim |
+| 432 · selic_meta | 2169 | 2169 | 2169 | sim |
+| 433 · ipca_mensal | 70 | 70 | 70 | sim |
 
-(Linhas `OK · ... API: N registros = volume: N linhas` do log das tarefas `extracao_*` e `bronze_*`.)
+Log das tarefas (1ª execução):
+
+```
+extracao_dolar_venda  OK · /Volumes/lakehouse_sgs/bronze/landing/sgs/serie=1/extracao=20261209T155026Z.jsonl
+                           API: 1489 registros = volume: 1489 linhas
+extracao_selic_meta   OK · /Volumes/lakehouse_sgs/bronze/landing/sgs/serie=432/extracao=20261209T155028Z.jsonl
+                           API: 2169 registros = volume: 2169 linhas
+extracao_ipca_mensal  OK · /Volumes/lakehouse_sgs/bronze/landing/sgs/serie=433/extracao=20261209T155028Z.jsonl
+                           API: 70 registros = volume: 70 linhas
+bronze_dolar_venda    OK · `lakehouse_sgs`.bronze.sgs_dolar_venda: 1489 linhas = landing (1 arquivo(s))
+bronze_selic_meta     OK · `lakehouse_sgs`.bronze.sgs_selic_meta: 2169 linhas = landing (1 arquivo(s))
+bronze_ipca_mensal    OK · `lakehouse_sgs`.bronze.sgs_ipca_mensal: 70 linhas = landing (1 arquivo(s))
+```
+
+Depois da 2ª execução a landing tem 2 arquivos por série e a Bronze tem o dobro (1489 × 2 = 2978,
+2169 × 2 = 4338, 70 × 2 = 140), como previsto: a landing guarda todas as extrações e a Silver fica com a mais recente.
 
 ## 2. Silver contra a Bronze e Data Quality
 
