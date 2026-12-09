@@ -21,8 +21,14 @@
 # COMMAND ----------
 
 dbutils.widgets.text("catalogo", "lakehouse_sgs")
+dbutils.widgets.text("job_run_id", "manual")
+dbutils.widgets.text("tarefa", "gold")
 catalogo = dbutils.widgets.get("catalogo")
 S = f"`{catalogo}`.silver.sgs_valores"
+
+from observabilidade import agora_utc, linha, registrar  # noqa: E402
+
+t_inicio = agora_utc()
 
 
 # COMMAND ----------
@@ -135,6 +141,11 @@ for nome, (gold, silver) in conferencias.items():
         erros.append(nome)
 if erros:
     raise ValueError(f"A Gold não bate com a Silver: {erros}")
+
+lidas = spark.sql(f"SELECT count(*) FROM {S} WHERE dq_valor_plausivel").collect()[0][0]
+gravadas = sum(spark.table(f"`{catalogo}`.gold.{t}").count() for t in ("dolar_mensal", "juro_real_anual"))
+registrar(spark, catalogo, [linha(dbutils.widgets.get("job_run_id"), dbutils.widgets.get("tarefa"), t_inicio,
+                                  agora_utc(), "SUCESSO", lidos=int(lidas), gravados=int(gravadas))])
 
 # COMMAND ----------
 

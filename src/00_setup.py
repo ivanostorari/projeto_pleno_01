@@ -7,7 +7,13 @@
 # COMMAND ----------
 
 dbutils.widgets.text("catalogo", "lakehouse_sgs")
+dbutils.widgets.text("job_run_id", "manual")
+dbutils.widgets.text("tarefa", "setup")
 catalogo = dbutils.widgets.get("catalogo")
+
+from observabilidade import agora_utc, linha, registrar  # noqa: E402
+
+t_inicio = agora_utc()
 
 # COMMAND ----------
 
@@ -35,3 +41,6 @@ volumes_gold = [r[1] for r in spark.sql(f"SHOW VOLUMES IN `{catalogo}`.gold").co
 if "relatorios" not in volumes_gold:
     raise RuntimeError(f"O volume {catalogo}.gold.relatorios não existe")
 print(f"OK · {catalogo}: schemas bronze/silver/gold, volume bronze.landing e volume gold.relatorios")
+registrar(spark, catalogo, [linha(dbutils.widgets.get("job_run_id"), dbutils.widgets.get("tarefa"), t_inicio,
+                                  agora_utc(), "SUCESSO", lidos=0, gravados=0)])
+print(f"OK · {catalogo}.silver.pipeline_execucoes pronta para a auditoria das execuções")

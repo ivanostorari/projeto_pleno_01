@@ -8,6 +8,8 @@
 # COMMAND ----------
 
 dbutils.widgets.text("catalogo", "lakehouse_sgs")
+dbutils.widgets.text("job_run_id", "manual")
+dbutils.widgets.text("tarefa", "relatorio_html")
 catalogo = dbutils.widgets.get("catalogo")
 
 # COMMAND ----------
@@ -15,7 +17,10 @@ catalogo = dbutils.widgets.get("catalogo")
 import os
 from datetime import datetime
 
+from observabilidade import agora_utc, linha, registrar
 from relatorio_html import gerar_html
+
+t_inicio = agora_utc()
 
 
 def linhas(consulta: str) -> list[dict]:
@@ -49,6 +54,8 @@ with open(caminho, encoding="utf-8") as arquivo:
     if arquivo.read() != html:
         raise ValueError(f"O arquivo {caminho} não confere com o HTML gerado")
 print(f"OK · {caminho} ({len(html):,} caracteres) · {len(dolar)} meses de dólar, {len(juro)} anos de juro real")
+registrar(spark, catalogo, [linha(dbutils.widgets.get("job_run_id"), dbutils.widgets.get("tarefa"), t_inicio,
+                                  agora_utc(), "SUCESSO", lidos=len(dolar) + len(juro) + len(qualidade), gravados=1)])
 
 # COMMAND ----------
 

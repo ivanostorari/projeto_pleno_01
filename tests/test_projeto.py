@@ -118,3 +118,20 @@ def test_silver_desempata_extracoes_pela_hora_do_arquivo_e_mostra_describe_histo
     assert 'orderBy(F.col("_extracao_ts").desc())' in silver and "_ingestao_ts" not in silver
     assert "EXPR_EXTRACAO_TS" in bronze
     assert "DESCRIBE HISTORY" in silver
+
+
+def test_toda_tarefa_registra_a_execucao_e_a_auditoria_roda_sempre_no_fim():
+    for chave, tarefa in TAREFAS.items():
+        params = tarefa["notebook_task"]["base_parameters"]
+        assert params["job_run_id"] == "{{job.run_id}}" and params["tarefa"] == "{{task.name}}", chave
+        if chave != "auditoria":
+            notebook = (RAIZ / "resources" / tarefa["notebook_task"]["notebook_path"]).resolve()
+            assert "registrar(spark, catalogo" in notebook.read_text(encoding="utf-8"), chave
+    auditoria = TAREFAS["auditoria"]
+    assert auditoria["run_if"] == "ALL_DONE"
+    assert {d["task_key"] for d in auditoria["depends_on"]} == set(TAREFAS) - {"auditoria"}
+
+
+def test_extracao_registra_falha_da_api_antes_de_parar():
+    extracao = (RAIZ / "src" / "01_extracao_landing.py").read_text(encoding="utf-8")
+    assert "except ErroSGS" in extracao and '"FALHA"' in extracao and "raise\n" in extracao

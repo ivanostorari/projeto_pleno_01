@@ -10,16 +10,20 @@
 dbutils.widgets.text("catalogo", "lakehouse_sgs")
 dbutils.widgets.text("serie_codigo", "433")
 dbutils.widgets.text("serie_nome", "ipca_mensal")
+dbutils.widgets.text("job_run_id", "manual")
+dbutils.widgets.text("tarefa", "bronze")
 
 # COMMAND ----------
 
 from pyspark.sql import functions as F
 from pyspark.sql.types import StringType, StructField, StructType
+from observabilidade import agora_utc, linha, registrar
 from sgs_sql import EXPR_EXTRACAO_TS
 
 catalogo = dbutils.widgets.get("catalogo")
 codigo = int(dbutils.widgets.get("serie_codigo"))
 nome = dbutils.widgets.get("serie_nome")
+t_inicio = agora_utc()
 
 landing = f"/Volumes/{catalogo}/bronze/landing/sgs/serie={codigo}/"
 tabela = f"`{catalogo}`.bronze.sgs_{nome}"
@@ -52,3 +56,5 @@ if n_bronze != n_landing:
     raise ValueError(f"{tabela}: a landing tem {n_landing} linhas e a bronze {n_bronze}")
 n_arquivos = spark.table(tabela).select("_arquivo_origem").distinct().count()
 print(f"OK · {tabela}: {n_bronze} linhas = landing ({n_arquivos} arquivo(s))")
+registrar(spark, catalogo, [linha(dbutils.widgets.get("job_run_id"), dbutils.widgets.get("tarefa"), t_inicio,
+                                  agora_utc(), "SUCESSO", serie_codigo=codigo, lidos=n_landing, gravados=n_bronze)])

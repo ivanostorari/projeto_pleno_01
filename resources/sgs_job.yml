@@ -2,7 +2,7 @@ resources:
   jobs:
     sgs_lakehouse:
       name: sgs_lakehouse
-      description: API SGS (Banco Central) -> landing -> bronze -> silver -> gold -> relatório HTML
+      description: API SGS (Banco Central) -> landing -> bronze -> silver -> gold -> relatório HTML -> auditoria
       max_concurrent_runs: 1
 
       parameters:
@@ -19,6 +19,8 @@ resources:
             notebook_path: ../src/00_setup.py
             base_parameters:
               catalogo: "{{job.parameters.catalogo}}"
+              job_run_id: "{{job.run_id}}"
+              tarefa: "{{task.name}}"
 
         # ---- Uma extração e uma bronze por série (mesmo notebook, parâmetros diferentes) ----
         - task_key: extracao_dolar_venda
@@ -27,6 +29,8 @@ resources:
             notebook_path: ../src/01_extracao_landing.py
             base_parameters:
               catalogo: "{{job.parameters.catalogo}}"
+              job_run_id: "{{job.run_id}}"
+              tarefa: "{{task.name}}"
               serie_codigo: "1"
               serie_nome: dolar_venda
               anos_historico: "{{job.parameters.anos_historico}}"
@@ -36,6 +40,8 @@ resources:
             notebook_path: ../src/02_bronze.py
             base_parameters:
               catalogo: "{{job.parameters.catalogo}}"
+              job_run_id: "{{job.run_id}}"
+              tarefa: "{{task.name}}"
               serie_codigo: "1"
               serie_nome: dolar_venda
 
@@ -45,6 +51,8 @@ resources:
             notebook_path: ../src/01_extracao_landing.py
             base_parameters:
               catalogo: "{{job.parameters.catalogo}}"
+              job_run_id: "{{job.run_id}}"
+              tarefa: "{{task.name}}"
               serie_codigo: "432"
               serie_nome: selic_meta
               anos_historico: "{{job.parameters.anos_historico}}"
@@ -54,6 +62,8 @@ resources:
             notebook_path: ../src/02_bronze.py
             base_parameters:
               catalogo: "{{job.parameters.catalogo}}"
+              job_run_id: "{{job.run_id}}"
+              tarefa: "{{task.name}}"
               serie_codigo: "432"
               serie_nome: selic_meta
 
@@ -63,6 +73,8 @@ resources:
             notebook_path: ../src/01_extracao_landing.py
             base_parameters:
               catalogo: "{{job.parameters.catalogo}}"
+              job_run_id: "{{job.run_id}}"
+              tarefa: "{{task.name}}"
               serie_codigo: "433"
               serie_nome: ipca_mensal
               anos_historico: "{{job.parameters.anos_historico}}"
@@ -72,6 +84,8 @@ resources:
             notebook_path: ../src/02_bronze.py
             base_parameters:
               catalogo: "{{job.parameters.catalogo}}"
+              job_run_id: "{{job.run_id}}"
+              tarefa: "{{task.name}}"
               serie_codigo: "433"
               serie_nome: ipca_mensal
 
@@ -85,6 +99,8 @@ resources:
             notebook_path: ../src/03_silver.py
             base_parameters:
               catalogo: "{{job.parameters.catalogo}}"
+              job_run_id: "{{job.run_id}}"
+              tarefa: "{{task.name}}"
               series: "{{job.parameters.series}}"
         - task_key: gold
           depends_on: [{task_key: silver}]
@@ -92,9 +108,34 @@ resources:
             notebook_path: ../src/04_gold.py
             base_parameters:
               catalogo: "{{job.parameters.catalogo}}"
+              job_run_id: "{{job.run_id}}"
+              tarefa: "{{task.name}}"
         - task_key: relatorio_html
           depends_on: [{task_key: gold}]
           notebook_task:
             notebook_path: ../src/05_relatorio_html.py
             base_parameters:
               catalogo: "{{job.parameters.catalogo}}"
+              job_run_id: "{{job.run_id}}"
+              tarefa: "{{task.name}}"
+
+        # ---- Auditoria: roda sempre (mesmo com falha antes) e registra status, duração e erro de cada tarefa ----
+        - task_key: auditoria
+          run_if: ALL_DONE
+          depends_on:
+            - {task_key: setup}
+            - {task_key: extracao_dolar_venda}
+            - {task_key: bronze_dolar_venda}
+            - {task_key: extracao_selic_meta}
+            - {task_key: bronze_selic_meta}
+            - {task_key: extracao_ipca_mensal}
+            - {task_key: bronze_ipca_mensal}
+            - {task_key: silver}
+            - {task_key: gold}
+            - {task_key: relatorio_html}
+          notebook_task:
+            notebook_path: ../src/06_auditoria.py
+            base_parameters:
+              catalogo: "{{job.parameters.catalogo}}"
+              job_run_id: "{{job.run_id}}"
+              tarefa: "{{task.name}}"

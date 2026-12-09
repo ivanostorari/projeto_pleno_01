@@ -27,12 +27,15 @@
 
 dbutils.widgets.text("catalogo", "lakehouse_sgs")
 dbutils.widgets.text("series", "1:dolar_venda,432:selic_meta,433:ipca_mensal")
+dbutils.widgets.text("job_run_id", "manual")
+dbutils.widgets.text("tarefa", "silver")
 
 # COMMAND ----------
 
 import uuid
 
 from pyspark.sql import Window
+from observabilidade import agora_utc, linha, registrar
 from pyspark.sql import functions as F
 from sgs_sql import EXPR_DATA, EXPR_VALOR
 from sgs_utils import interpretar_series
@@ -54,6 +57,7 @@ from silver_regras import (
 catalogo = dbutils.widgets.get("catalogo")
 series = interpretar_series(dbutils.widgets.get("series"))
 run_id = str(uuid.uuid4())
+t_inicio = agora_utc()
 # Um relógio só para a execução inteira: dq_resultados, dq_metricas e sgs_rejeitados gravam o mesmo instante.
 agora = spark.sql("SELECT current_timestamp() AS t").first()["t"]
 
@@ -329,6 +333,11 @@ if na_silver != n_dedup or n_bronze != saiu_por_regra + saiu_por_repeticao + na_
         f"A Silver não bate com a Bronze: {n_dedup} linhas candidatas, mas só {na_silver} estão na Silver"
     )
 print(f"OK · {SILVER}: {spark.table(SILVER).count()} linhas no total")
+registrar(spark, catalogo, [linha(
+    dbutils.widgets.get("job_run_id"), dbutils.widgets.get("tarefa"), t_inicio, agora_utc(), "SUCESSO",
+    lidos=n_bronze, gravados=int(resultado["num_inserted_rows"]) + int(resultado["num_updated_rows"]),
+    rejeitados=n_rejeitadas,
+)])
 
 # COMMAND ----------
 
