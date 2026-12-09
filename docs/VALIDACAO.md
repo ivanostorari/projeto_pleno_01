@@ -82,10 +82,20 @@ Todos os valores reais ficam dentro dos limites, com folga: a R4 pega só valor 
 
 ## 3. Idempotência do `MERGE` (`DESCRIBE HISTORY`)
 
-| Versão | Operação | Execução | Inseridas | Atualizadas |
-|---:|---|---|---:|---:|
-| `<n>` | `MERGE` | 1ª | `<n>` | `<n>` |
-| `<n>` | `MERGE` | 2ª | **0** | **0** |
+Linha impressa pela tarefa `silver`:
+
+```
+1ª execução:  MERGE: 3728 inseridas · 0 atualizadas · 3728 afetadas no total
+2ª execução:  MERGE: 0 inseridas · 0 atualizadas · 0 afetadas no total
+```
+
+`DESCRIBE HISTORY lakehouse_sgs.silver.sgs_valores`:
+
+| Versão | Operação | Execução | Horário (UTC) | Inseridas | Atualizadas |
+|---:|---|---|---|---:|---:|
+| 0 | `CREATE TABLE` | 1ª | 2026-12-09 15:51:15 | — | — |
+| 1 | `MERGE` | 1ª | 2026-12-09 15:51:41 | 3728 | 0 |
+| 2 | `MERGE` | 2ª | 2026-12-09 15:54:01 | **0** | **0** |
 
 ![Histórico Delta da Silver](images/silver_describe_history.png)
 
@@ -93,9 +103,19 @@ Todos os valores reais ficam dentro dos limites, com folga: a R4 pega só valor 
 
 | Tabela Gold | Total na Gold | Total correspondente na Silver | Bate? |
 |---|---:|---:|---|
-| `gold.dolar_mensal` (soma de `n_cotacoes`) | `<n>` | `<n>` | `<sim/não>` |
-| `gold.juro_real_anual` (soma de `meses_ipca`) | `<n>` | `<n>` | `<sim/não>` |
-| `gold.juro_real_anual` (soma de `dias_selic`) | `<n>` | `<n>` | `<sim/não>` |
+| `gold.dolar_mensal` (soma de `n_cotacoes`) | 1489 | 1489 (série 1) | sim |
+| `gold.juro_real_anual` (soma de `meses_ipca`) | 70 | 70 (série 433) | sim |
+| `gold.juro_real_anual` (soma de `dias_selic`) | 2169 | 2169 (série 432) | sim |
+
+Log da tarefa `gold` (igual nas duas execuções):
+
+```
+OK   dolar_mensal.n_cotacoes = silver (série 1): gold 1489 · silver 1489
+OK   juro_real_anual.meses_ipca = silver (série 433): gold 70 · silver 70
+OK   juro_real_anual.dias_selic = silver (série 432): gold 2169 · silver 2169
+```
+
+As duas tabelas Gold foram criadas com `COMMENT` (conferido em `information_schema.tables`).
 
 ## 5. Bundle
 
