@@ -160,6 +160,8 @@ Tabela `gold.juro_real_anual`:
 cerca de −5%). De 2022 em diante a Selic subiu e ganhou da inflação todo ano, com juro real entre +5,8% e +9,9%.
 O dólar (`gold.dolar_mensal`) oscilou entre R$ 4,62 e R$ 6,21 no período, sem seguir a inflação mês a mês.
 
+O relatório HTML gerado pela tarefa `relatorio_html` nesta execução está em [`relatorio.html`](relatorio.html).
+
 ## 7. Onde travou e como foi resolvido
 
 | Problema | Como foi resolvido |

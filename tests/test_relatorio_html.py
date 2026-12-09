@@ -153,7 +153,7 @@ def test_pagina_do_projeto_e_bem_formada_e_aponta_para_arquivos_que_existem():
         assert (RAIZ / "docs" / destino).exists(), f"link quebrado: {destino}"
 
 
-@pytest.mark.parametrize("arquivo", ["exemplo_relatorio.html", "index.html"])
+@pytest.mark.parametrize("arquivo", ["exemplo_relatorio.html", "index.html", "relatorio.html"])
 def test_paginas_nao_tem_cara_de_segredo(arquivo):
     texto = (RAIZ / "docs" / arquivo).read_text(encoding="utf-8")
     assert not re.search(r"(api[_-]?key|token|secret|senha|password)\s*[:=]", texto, re.I)
