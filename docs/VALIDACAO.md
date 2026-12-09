@@ -11,8 +11,8 @@
 
 ![Tarefas do Job em verde](images/job_run.png)
 
-*As 10 tarefas da 2ª execução (`run_id = 417422651543487`) terminaram em sucesso. As duas execuções tiveram o
-mesmo grafo e 10/10 tarefas com sucesso.*
+*As 10 tarefas da 1ª execução (`run_id = 826305854092693`) terminaram em sucesso. A 2ª execução teve o mesmo
+grafo e também 10/10 tarefas com sucesso.*
 
 ## 0. Teste de acesso à API (antes de rodar o Job)
 
