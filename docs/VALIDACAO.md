@@ -50,21 +50,35 @@ Depois da 2ª execução a landing tem 2 arquivos por série e a Bronze tem o do
 
 ## 2. Silver contra a Bronze e Data Quality
 
-Linha impressa pela tarefa `silver`:
+Linhas impressas pela tarefa `silver`:
 
 ```
-bronze <n> = <n> saíram por regra + <n> por repetição + <n> na Silver
+1ª execução:  bronze 3728 = 0 saíram por regra + 0 por repetição + 3728 na Silver
+2ª execução:  bronze 7456 = 0 saíram por regra + 3728 por repetição + 3728 na Silver
+              OK · `lakehouse_sgs`.silver.sgs_valores: 3728 linhas no total
 ```
+
+Na 2ª execução as 3728 linhas "por repetição" são a extração anterior, que perde o desempate para a mais recente.
+
+Resultado das regras (tabela `silver.dq_resultados`, mesmo resultado nas duas execuções):
 
 | Regra | Série | Linhas violadoras | Decisão |
 |---|---:|---:|---|
-| R1 data válida | `<cod>` | `<n>` | saem da Silver |
-| R2 valor numérico | `<cod>` | `<n>` | saem da Silver |
-| R3 data não futura | `<cod>` | `<n>` | saem da Silver |
-| R4 valor plausível | `<cod>` | `<n>` | ficam com marca |
-| R5 chave sem repetição | — | `<n>` | o Job falha |
+| R1 data válida | 1 · 432 · 433 | 0 · 0 · 0 | saem da Silver |
+| R2 valor numérico | 1 · 432 · 433 | 0 · 0 · 0 | saem da Silver |
+| R3 data não futura | 1 · 432 · 433 | 0 · 0 · 0 | saem da Silver |
+| R4 valor plausível | 1 · 432 · 433 | 0 · 0 · 0 | ficam com marca |
+| R5 chave sem repetição | — | 0 | o Job falha |
 
-Intervalos plausíveis conferidos contra o perfil do dado (mínimo e máximo reais por série): `<cole o resumo>`.
+Intervalos plausíveis conferidos contra o perfil do dado (Silver, 01/2021 a 12/2026):
+
+| Série | Linhas | Mínimo real | Máximo real | Intervalo plausível (R4) |
+|---|---:|---:|---:|---|
+| 1 · dolar_venda | 1489 | 4,6175 | 6,2086 | 0,5 a 20 |
+| 432 · selic_meta | 2169 | 2,00 | 15,00 | 0 a 50 |
+| 433 · ipca_mensal | 70 | −0,68 | 1,62 | −5 a 10 |
+
+Todos os valores reais ficam dentro dos limites, com folga: a R4 pega só valor impossível, não oscilação normal.
 
 ## 3. Idempotência do `MERGE` (`DESCRIBE HISTORY`)
 
