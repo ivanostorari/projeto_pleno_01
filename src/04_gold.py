@@ -2,7 +2,8 @@
 # MAGIC %md
 # MAGIC # 04 · Gold
 # MAGIC Três tabelas, cada uma responde a uma pergunta, e cada uma é **conferida contra a Silver** (a soma tem que bater).
-# MAGIC 1. `gold.dolar_mensal`: **como o dólar variou mês a mês?**
+# MAGIC 1. `gold.dolar_mensal`: **como o dólar variou mês a mês?** No mês em andamento, `fechamento` é só a última
+# MAGIC    cotação (data em `ultima_cotacao_em`, `mes_completo = false`); a variação só compara meses vizinhos.
 # MAGIC 2. `gold.juro_real_anual`: **a Selic ganhou da inflação em cada ano?**
 # MAGIC 3. `gold.selic_ipca_mensal`: **como a Selic e a inflação evoluíram mês a mês?**
 # MAGIC
@@ -42,24 +43,32 @@ t_inicio = agora_utc()
 
 spark.sql(f"""
 CREATE OR REPLACE TABLE `{catalogo}`.gold.dolar_mensal
-COMMENT 'Pergunta: como o dólar (venda, R$) variou mês a mês? Uma linha por mês, a partir da Silver (série 1).'
+COMMENT 'Pergunta: como o dólar (venda, R$) variou mês a mês? Uma linha por mês, a partir da Silver (série 1). fechamento = última cotação do mês, que só é fechamento de fato quando mes_completo = true; no mês em andamento é a última cotação em ultima_cotacao_em. A variação compara com o mês imediatamente anterior e fica nula se esse mês faltar.'
 AS
 WITH mensal AS (
-  SELECT date_trunc('MONTH', data_ref) AS mes,
+  SELECT CAST(date_trunc('MONTH', data_ref) AS DATE) AS mes,
          count(*)                      AS n_cotacoes,
          avg(valor)                    AS media,
          min(valor)                    AS minimo,
          max(valor)                    AS maximo,
-         max_by(valor, data_ref)       AS fechamento
+         max_by(valor, data_ref)       AS fechamento,
+         max(data_ref)                 AS ultima_cotacao_em
   FROM {S}
   WHERE serie_codigo = 1 AND dq_valor_plausivel
   GROUP BY date_trunc('MONTH', data_ref)
+), com_anterior AS (
+  SELECT *, lag(mes) OVER (ORDER BY mes) AS mes_anterior, lag(fechamento) OVER (ORDER BY mes) AS fechamento_anterior
+  FROM mensal
 )
-SELECT CAST(mes AS DATE) AS mes, n_cotacoes,
+SELECT mes, n_cotacoes,
        CAST(media AS DECIMAL(18,4)) AS media, minimo, maximo, fechamento,
-       CAST(round((fechamento / lag(fechamento) OVER (ORDER BY mes) - 1) * 100, 2) AS DECIMAL(10,2))
-         AS variacao_pct_fechamento_mes
-FROM mensal
+       -- Só compara com o mês anterior se ele for o mês imediatamente antes (sem buraco no meio).
+       CASE WHEN mes_anterior = add_months(mes, -1)
+            THEN CAST(round((fechamento / fechamento_anterior - 1) * 100, 2) AS DECIMAL(10,2))
+       END AS variacao_pct_fechamento_mes,
+       ultima_cotacao_em,
+       last_day(mes) < current_date() AS mes_completo
+FROM com_anterior
 """)
 
 # COMMAND ----------

@@ -77,7 +77,8 @@ def test_silver_tem_contrato_comentarios_regras_de_dq_rejeitados_e_metricas():
     assert "MERGE INTO" in regras and "MERGE_SILVER.format(tabela=SILVER" in silver   # o SQL testado é o executado
     for regra in ("R1 chave sem nulo", "R4 valor no intervalo plausível", "R5 chave sem repetição"):
         assert regra in regras
-    for tabela in ("silver.sgs_rejeitados", "silver.dq_metricas", "silver.dq_resultados"):
+    for tabela in ("silver.sgs_rejeitados", "silver.dq_metricas", "silver.dq_resultados",
+                   "silver.sgs_revisoes_rejeitadas"):
         assert tabela in silver
     assert "datetime.now()" not in silver          # um relógio só (current_timestamp do Spark) por execução
 

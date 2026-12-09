@@ -41,8 +41,10 @@ from sgs_sql import EXPR_DATA, EXPR_VALOR
 from sgs_utils import interpretar_series
 from silver_regras import (
     COMENTARIO_REJEITADOS,
+    COMENTARIO_REVISOES_REJEITADAS,
     DDL_METRICAS,
     DDL_REJEITADOS,
+    DDL_REVISOES_REJEITADAS,
     EXPR_MOTIVO,
     EXPR_REGRA_VIOLADA,
     MERGE_REJEITADOS,
@@ -51,6 +53,7 @@ from silver_regras import (
     REGRA_CHAVE_UNICA,
     REGRA_PLAUSIVEL,
     REGRAS_DE_REJEICAO,
+    SELECT_REVISOES_REJEITADAS,
     com_colunas_de_apoio,
     taxa_aprovacao,
 )
@@ -65,6 +68,7 @@ agora = spark.sql("SELECT current_timestamp() AS t").first()["t"]
 SILVER = f"`{catalogo}`.silver.sgs_valores"
 DQ = f"`{catalogo}`.silver.dq_resultados"
 REJEITADOS = f"`{catalogo}`.silver.sgs_rejeitados"
+REVISOES = f"`{catalogo}`.silver.sgs_revisoes_rejeitadas"
 METRICAS = f"`{catalogo}`.silver.dq_metricas"
 
 # Intervalos plausíveis por série, com a justificativa de cada um: silver_regras.PLAUSIVEL.
@@ -266,6 +270,24 @@ if nao_gravadas:
     raise ValueError(f"{nao_gravadas} rejeição(ões) desta execução não estão em {REJEITADOS}")
 print(f"Rejeitados: {n_rejeitadas} linha(s) nesta execução · {res_rej['num_inserted_rows']} nova(s) em {REJEITADOS}")
 display(rejeitadas.groupBy("serie_codigo", "regra_violada", "motivo_rejeicao").count().orderBy("serie_codigo"))
+
+# COMMAND ----------
+
+# MAGIC %md ## Revisões rejeitadas: a API mandou um valor inválido para uma data que já tinha valor válido
+# MAGIC A Silver segue com o último valor válido; `silver.sgs_revisoes_rejeitadas` (refeita a cada execução) diz
+# MAGIC quais datas estão nessa situação, para o relatório avisar quem usa esses números.
+
+# COMMAND ----------
+
+rejeitadas.createOrReplaceTempView("sgs_rejeitadas_execucao")
+dedup.createOrReplaceTempView("sgs_escolhidas_execucao")
+spark.sql(DDL_REVISOES_REJEITADAS.format(tabela=REVISOES, comentario=COMENTARIO_REVISOES_REJEITADAS))
+spark.sql(f"INSERT OVERWRITE {REVISOES} " + SELECT_REVISOES_REJEITADAS.format(
+    rejeitadas="sgs_rejeitadas_execucao", escolhidas="sgs_escolhidas_execucao"))
+n_revisoes = spark.table(REVISOES).count()
+print(f"Revisões rejeitadas em uso: {n_revisoes} data(s) com o valor anterior mantido ({REVISOES})")
+if n_revisoes:
+    display(spark.table(REVISOES).orderBy("serie_codigo", "data_ref"))
 
 # COMMAND ----------
 
