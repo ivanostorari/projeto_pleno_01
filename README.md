@@ -10,6 +10,12 @@ rastreáveis, reexecução segura (`MERGE` idempotente), auditoria das execuçõ
 > **O dólar e os juros estão acompanhando a inflação?** Como o dólar variou mês a mês e, em cada ano,
 > a Selic ganhou ou perdeu da inflação (juro real)?
 
+**Resposta** (execução real de 09/12/2026, `gold.juro_real_anual`): a Selic **perdeu** da inflação só em 2021
+(juro real de −5,04%). De 2022 em diante ela **ganhou** todo ano, com juro real entre +5,83% e +9,73%. Em 2026,
+ano ainda parcial (IPCA até outubro), o juro real está em +7,49%. O dólar oscilou entre R$ 4,62 e R$ 6,21 no
+período, sem seguir a inflação mês a mês. Veja o [relatório real](docs/relatorio.html) e as evidências em
+[`docs/VALIDACAO.md`](docs/VALIDACAO.md).
+
 ## Fonte dos dados
 
 [API SGS do Banco Central do Brasil](https://dadosabertos.bcb.gov.br/) (séries temporais). É pública e
@@ -272,12 +278,12 @@ Também aparece no próprio notebook.
 | Exigência | Onde está no repositório | Evidência da execução real |
 |---|---|---|
 | API pública + pergunta de negócio | seções *A pergunta de negócio* e *Fonte dos dados* | — |
-| Landing → Bronze parametrizada | `src/01_extracao_landing.py`, `src/02_bronze.py`, `resources/sgs_job.yml` | `docs/VALIDACAO.md`, seção 1 |
-| Conferência landing × API | fim de `01_extracao_landing.py` (falha a tarefa se não bater) | `docs/VALIDACAO.md`, seção 1 |
-| Silver com contrato, DQ e rejeitados rastreáveis | `src/03_silver.py`, `src/silver_regras.py` | `docs/VALIDACAO.md`, seção 2 |
-| `MERGE` idempotente (2º run = 0 linhas) | `src/silver_regras.py` (`MERGE_SILVER`), `tests/test_delta_merge.py` | `docs/VALIDACAO.md`, seção 3 |
-| Gold com `COMMENT`, juro real (Fisher) e conferência × Silver | `src/04_gold.py` | `docs/VALIDACAO.md`, seção 4 |
-| Job em YAML (DAB) com auditoria | `databricks.yml`, `resources/sgs_job.yml`, `src/06_auditoria.py` | `docs/VALIDACAO.md`, seção 5 |
+| Landing → Bronze parametrizada | `src/01_extracao_landing.py`, `src/02_bronze.py`, `resources/sgs_job.yml` | `docs/VALIDACAO.md`, seções 1 e 8.1 |
+| Conferência landing × API | fim de `01_extracao_landing.py` (falha a tarefa se não bater) | `docs/VALIDACAO.md`, seções 1 e 8.1 |
+| Silver com contrato, DQ e rejeitados rastreáveis | `src/03_silver.py`, `src/silver_regras.py` | `docs/VALIDACAO.md`, seção 8.2 |
+| `MERGE` idempotente (2º run = 0 linhas) | `src/silver_regras.py` (`MERGE_SILVER`), `tests/test_delta_merge.py` | `docs/VALIDACAO.md`, seções 3 e 8.3 |
+| Gold com `COMMENT`, juro real (Fisher) e conferência × Silver | `src/04_gold.py` | `docs/VALIDACAO.md`, seções 8.4 e 8.5 |
+| Job em YAML (DAB) com auditoria | `databricks.yml`, `resources/sgs_job.yml`, `src/06_auditoria.py` | `docs/VALIDACAO.md`, seções 5, 8.6 e 8.7 (falha registrada) |
 | Testes por ambiente | `tests/`, `docs/TESTES.md` | CI do GitHub Actions |
 | Auditoria técnica e plano de correção | `docs/AUDITORIA.md` | histórico do Git (um commit por etapa) |
 
