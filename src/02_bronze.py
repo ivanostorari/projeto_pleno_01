@@ -57,6 +57,10 @@ def gravar_lote(lote, batch_id):
             .withColumn("_ingestao_ts", F.current_timestamp())
             .write
             .format("delta")
+            # Evita duplicação se o microbatch for repetido após falha entre o write e o commit do checkpoint.
+            # Se o checkpoint for reconstruído do zero, incrementar a versão v1 deste txnAppId.
+            .option("txnAppId", f"sgs-bronze-{codigo}-v1")
+            .option("txnVersion", batch_id)
             .mode("append")
             .saveAsTable(tabela)
         )
